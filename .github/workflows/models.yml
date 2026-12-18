@@ -1,0 +1,67 @@
+# Builds the separation model Woodshed downloads, from Meta's official checkpoint, and attaches it
+# to a release with build provenance. Run by hand; the app pins the result by SHA-256.
+name: models
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to create
+        required: true
+        default: models-v1
+
+permissions: {}
+
+jobs:
+  htdemucs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: write      # create the release
+      id-token: write      # sign the provenance
+      attestations: write
+    env:
+      CKPT_URL: https://dl.fbaipublicfiles.com/demucs/hybrid_transformer/955717e8-8726e21a.th
+      CKPT_SHA256: 8726e21a993978c7ba086d3872e7608d7d5bfca646ca4aca459ffda844faa8b4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install the export tools
+        run: |
+          python -m pip install --upgrade pip
+          # the CPU build of torch only, from PyTorch's own index; the rest from PyPI
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "$(grep '^torch==' tools/models/requirements.txt)"
+          python -m pip install -r tools/models/requirements.txt
+      - name: Fetch the official checkpoint
+        run: curl -fsSL --proto '=https' -o htdemucs.th "$CKPT_URL"
+      - name: Export and check
+        run: |
+          mkdir dist
+          python -I tools/models/export_htdemucs.py htdemucs.th dist/htdemucs.onnx "$CKPT_SHA256" | tee export.log
+          (cd dist && sha256sum htdemucs.onnx > SHA256SUMS)
+          cat dist/SHA256SUMS
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/htdemucs.onnx
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          {
+            echo "Hybrid Transformer Demucs (htdemucs), network core exported to ONNX for Woodshed's stem separation."
+            echo
+            echo "Built by the models workflow from Meta's official checkpoint ($CKPT_URL, SHA-256 $CKPT_SHA256)."
+            echo "Model: Défossez, Rouard et al., Meta AI, MIT licence (https://github.com/facebookresearch/demucs)."
+            echo "Check where it came from: gh attestation verify htdemucs.onnx --repo $REPO"
+            echo
+            echo '```'
+            cat export.log
+            echo '```'
+          } > notes.md
+          gh release create "$TAG" dist/htdemucs.onnx dist/SHA256SUMS --title "Separation model ($TAG)" --notes-file notes.md --repo "$REPO"
