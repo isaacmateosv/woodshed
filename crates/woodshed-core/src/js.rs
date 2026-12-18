@@ -48,6 +48,98 @@ pub fn fixed(x: f64, n: i32) -> f64 {
     if x < 0.0 { -out } else { out }
 }
 
+/// `x.toFixed(n)` as a string ("2.0", not "2").
+pub fn to_fixed(x: f64, n: usize) -> String {
+    if x.is_nan() {
+        return "NaN".into();
+    }
+    let v = fixed(x, n as i32);
+    let s = format!("{v:.n$}");
+    // `(-0).toFixed(1)` is "0.0"; a negative number that rounds to zero keeps its sign
+    if v == 0.0 && x == 0.0 { s.trim_start_matches('-').to_string() } else { s }
+}
+
+/// `String(x)` for the numbers lessons print (BPM, rates, cents): shortest round-trip digits,
+/// no trailing ".0", and "0" for negative zero.
+pub fn num(x: f64) -> String {
+    if x == 0.0 {
+        return "0".into();
+    }
+    if x.is_nan() {
+        return "NaN".into();
+    }
+    if x.is_infinite() {
+        return if x > 0.0 { "Infinity".into() } else { "-Infinity".into() };
+    }
+    format!("{x}")
+}
+
+/// Whether a property key is an array index, which JavaScript objects enumerate first, in
+/// ascending numeric order, before the other keys in insertion order.
+pub fn is_array_index(k: &str) -> bool {
+    !k.is_empty()
+        && k.bytes().all(|b| b.is_ascii_digit())
+        && (k == "0" || !k.starts_with('0'))
+        && k.parse::<u64>().is_ok_and(|v| v < 4_294_967_295)
+}
+
+/// A string-keyed record that remembers insertion order and enumerates like a JS object.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct JsObject<V> {
+    entries: Vec<(String, V)>,
+}
+
+impl<V> JsObject<V> {
+    pub fn new() -> Self {
+        JsObject { entries: Vec::new() }
+    }
+    pub fn get(&self, k: &str) -> Option<&V> {
+        self.entries.iter().find(|(key, _)| key == k).map(|(_, v)| v)
+    }
+    pub fn get_mut(&mut self, k: &str) -> Option<&mut V> {
+        self.entries.iter_mut().find(|(key, _)| key == k).map(|(_, v)| v)
+    }
+    pub fn set(&mut self, k: &str, v: V) {
+        match self.get_mut(k) {
+            Some(slot) => *slot = v,
+            None => self.entries.push((k.to_string(), v)),
+        }
+    }
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+    /// `Object.entries` order.
+    pub fn entries(&self) -> Vec<(&str, &V)> {
+        let mut idx: Vec<(u64, &str, &V)> =
+            self.entries.iter().filter(|(k, _)| is_array_index(k)).map(|(k, v)| (k.parse().unwrap_or(0), k.as_str(), v)).collect();
+        idx.sort_by_key(|e| e.0);
+        let mut out: Vec<(&str, &V)> = idx.into_iter().map(|(_, k, v)| (k, v)).collect();
+        out.extend(self.entries.iter().filter(|(k, _)| !is_array_index(k)).map(|(k, v)| (k.as_str(), v)));
+        out
+    }
+}
+
+impl<V: serde::Serialize> serde::Serialize for JsObject<V> {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut m = s.serialize_map(Some(self.entries.len()))?;
+        for (k, v) in self.entries() {
+            m.serialize_entry(k, v)?;
+        }
+        m.end()
+    }
+}
+
+impl<'de, V: serde::Deserialize<'de>> serde::Deserialize<'de> for JsObject<V> {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let entries: std::collections::BTreeMap<String, V> = serde::Deserialize::deserialize(d)?;
+        Ok(JsObject { entries: entries.into_iter().collect() })
+    }
+}
+
 /// Total order for floats with NaN last, as a typed-array sort does.
 #[inline]
 pub fn cmp_f64(a: &f64, b: &f64) -> std::cmp::Ordering {
@@ -93,6 +185,26 @@ mod tests {
         assert_eq!(fixed(1e-30, 3), 0.0);
         assert_eq!(fixed(5e15, 2), 5e15);
         assert!(fixed(f64::NAN, 2).is_nan());
+    }
+
+    #[test]
+    fn number_strings_like_js() {
+        assert_eq!(to_fixed(2.0, 1), "2.0");
+        assert_eq!(to_fixed(0.25, 1), "0.3"); // JS rounds the tie up; Rust's {:.1} would say 0.2
+        assert_eq!(to_fixed(-0.04, 1), "-0.0");
+        assert_eq!(num(100.3), "100.3");
+        assert_eq!(num(120.0), "120");
+        assert_eq!(num(-0.0), "0");
+    }
+
+    #[test]
+    fn object_key_order() {
+        let mut o = JsObject::new();
+        for k in ["R", "5", "♭7", "3", "8"] {
+            o.set(k, 1);
+        }
+        let keys: Vec<&str> = o.entries().into_iter().map(|e| e.0).collect();
+        assert_eq!(keys, ["3", "5", "8", "R", "♭7"]);
     }
 
     #[test]

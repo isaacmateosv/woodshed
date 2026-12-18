@@ -5,36 +5,16 @@
 //! The FFT and float summation order differ between the two builds, so times get a small
 //! tolerance; pitches, articulations, chord names and counts must match exactly.
 
-use std::path::PathBuf;
+mod common;
 
+use common::{part_name, read_wav, testdata};
 use woodshed_core::transcribe::{TranscribeInput, transcribe};
 use woodshed_core::types::{Part, Settings, Transcription};
-
-fn testdata() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata")
-}
-
-pub fn read_wav(path: &std::path::Path) -> (Vec<f32>, u32) {
-    let mut r = hound::WavReader::open(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-    let spec = r.spec();
-    assert_eq!(spec.channels, 1);
-    assert_eq!(spec.bits_per_sample, 16);
-    let x = r.samples::<i16>().map(|s| s.unwrap() as f32 / 32768.0).collect();
-    (x, spec.sample_rate)
-}
 
 fn golden(part: Part) -> Transcription {
     let name = format!("{}.transcription.json", part_name(part));
     let text = std::fs::read_to_string(testdata().join("golden").join(name)).unwrap();
     serde_json::from_str(&text).expect("golden transcription parses")
-}
-
-fn part_name(p: Part) -> &'static str {
-    match p {
-        Part::Lead => "lead",
-        Part::Rhythm => "rhythm",
-        Part::Bass => "bass",
-    }
 }
 
 fn run(part: Part) -> Transcription {
@@ -75,8 +55,14 @@ fn compare(ours: &Transcription, want: &Transcription) -> Vec<String> {
         check((a.d - b.d).abs() <= 0.03, format!("{tag}: duration {:.4} vs {:.4}", a.d, b.d));
         check(a.art == b.art, format!("{tag}: articulation {:?} vs {:?}", a.art, b.art));
         check((a.bent().unwrap_or(0.0) - b.bent().unwrap_or(0.0)).abs() <= 0.26, format!("{tag}: bend {:?} vs {:?}", a.bend, b.bend));
-        check(a.release == b.release && a.prebend == b.prebend, format!("{tag}: release/prebend {}/{} vs {}/{}", a.release, a.prebend, b.release, b.prebend));
-        check(a.slide_in == b.slide_in && a.slide_out == b.slide_out, format!("{tag}: slides {:?}/{:?} vs {:?}/{:?}", a.slide_in, a.slide_out, b.slide_in, b.slide_out));
+        check(
+            a.release == b.release && a.prebend == b.prebend,
+            format!("{tag}: release/prebend {}/{} vs {}/{}", a.release, a.prebend, b.release, b.prebend),
+        );
+        check(
+            a.slide_in == b.slide_in && a.slide_out == b.slide_out,
+            format!("{tag}: slides {:?}/{:?} vs {:?}/{:?}", a.slide_in, a.slide_out, b.slide_in, b.slide_out),
+        );
         check(a.vib.is_some() == b.vib.is_some(), format!("{tag}: vibrato {:?} vs {:?}", a.vib, b.vib));
         check(a.dive.is_some() == b.dive.is_some() && a.harm == b.harm, format!("{tag}: dive/harmonic differ"));
     }
@@ -84,7 +70,10 @@ fn compare(ours: &Transcription, want: &Transcription) -> Vec<String> {
     let (oc, wc) = (ours.chords.as_deref().unwrap_or(&[]), want.chords.as_deref().unwrap_or(&[]));
     check(oc.len() == wc.len(), format!("chords {} vs {}", oc.len(), wc.len()));
     for (i, (a, b)) in oc.iter().zip(wc).enumerate() {
-        check(a.root == b.root && a.q == b.q && a.bass == b.bass, format!("chord {i}: {}{:?}/{:?} vs {}{:?}/{:?}", a.root, a.q, a.bass, b.root, b.q, b.bass));
+        check(
+            a.root == b.root && a.q == b.q && a.bass == b.bass,
+            format!("chord {i}: {}{:?}/{:?} vs {}{:?}/{:?}", a.root, a.q, a.bass, b.root, b.q, b.bass),
+        );
         check((a.t - b.t).abs() <= 0.03, format!("chord {i}: at {:.3} vs {:.3}", a.t, b.t));
     }
 
@@ -112,7 +101,7 @@ fn assert_parity(part: Part) {
     let ours = run(part);
     let want = golden(part);
     if let Some(dir) = std::env::var_os("WOODSHED_GOLDEN_DUMP") {
-        let path = PathBuf::from(dir).join(format!("{}.rust.json", part_name(part)));
+        let path = std::path::PathBuf::from(dir).join(format!("{}.rust.json", part_name(part)));
         std::fs::write(path, serde_json::to_string_pretty(&ours).unwrap()).unwrap();
     }
     let bad = compare(&ours, &want);
@@ -134,7 +123,10 @@ fn assert_parity(part: Part) {
     // informational: on Linux the port is value-for-value identical to the web engine; other
     // platforms' libm may move a value by an ulp, which the tolerances above absorb
     let a = serde_json::to_value(&ours).unwrap();
-    let b: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(testdata().join("golden").join(format!("{}.transcription.json", part_name(part)))).unwrap()).unwrap();
+    let b: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(testdata().join("golden").join(format!("{}.transcription.json", part_name(part)))).unwrap(),
+    )
+    .unwrap();
     eprintln!("{}: {} JSON values differ from the web engine", part_name(part), leaf_diffs(&a, &b));
     // the JSON must round-trip through the web schema
     let json = serde_json::to_string(&ours).unwrap();
@@ -162,10 +154,12 @@ fn leaf_diffs(a: &serde_json::Value, b: &serde_json::Value) -> usize {
     match (a, b) {
         (Object(x), Object(y)) => {
             let keys: std::collections::BTreeSet<&std::string::String> = x.keys().chain(y.keys()).collect();
-            keys.into_iter().map(|k| match (x.get(k), y.get(k)) {
-                (Some(p), Some(q)) => leaf_diffs(p, q),
-                _ => 1,
-            }).sum()
+            keys.into_iter()
+                .map(|k| match (x.get(k), y.get(k)) {
+                    (Some(p), Some(q)) => leaf_diffs(p, q),
+                    _ => 1,
+                })
+                .sum()
         }
         (Array(x), Array(y)) => x.iter().zip(y).map(|(p, q)| leaf_diffs(p, q)).sum::<usize>() + x.len().abs_diff(y.len()),
         (Number(x), Number(y)) => usize::from(x.as_f64() != y.as_f64()),

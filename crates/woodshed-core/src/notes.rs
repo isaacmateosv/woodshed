@@ -166,7 +166,13 @@ fn de_vibrato(m: &[f64], a: usize, b: usize, lp: Vec<f64>, hop: f64) -> Vec<f64>
     let mut sign = 0i32;
     for i in 0..n {
         let d = m[a + i] - lp[i];
-        let sg = if d > 0.05 { 1 } else if d < -0.05 { -1 } else { 0 };
+        let sg = if d > 0.05 {
+            1
+        } else if d < -0.05 {
+            -1
+        } else {
+            0
+        };
         if sg != 0 && sg != sign {
             if sign != 0 {
                 cross.push(i);
@@ -211,7 +217,13 @@ fn vibrato_of(m: &[f64], lp: &[f64], a: usize, b: usize, off: usize, hop: f64) -
     let d: Vec<f64> = (a..b).map(|t| m[t] - lp[t - off]).collect();
     let (mut sign, mut cross, mut first, mut last) = (0i32, 0i32, -1i64, -1i64);
     for (i, v) in d.iter().enumerate() {
-        let sg = if *v > 0.04 { 1 } else if *v < -0.04 { -1 } else { 0 };
+        let sg = if *v > 0.04 {
+            1
+        } else if *v < -0.04 {
+            -1
+        } else {
+            0
+        };
         if sg != 0 && sg != sign {
             if sign != 0 {
                 cross += 1;

@@ -4,13 +4,22 @@
 //! Pure and deterministic: no I/O, no clocks, no threads. Callers pass time stamps in and get
 //! plain data back, so the same code runs in the desktop app, the CLI, tests and WebAssembly.
 
+pub mod bassline;
+pub mod chordlesson;
 pub mod chords;
+pub mod chordshapes;
+pub mod demo;
 pub mod dsp;
+pub mod fretboard;
 pub mod js;
+pub mod lesson;
 pub mod notes;
 pub mod pitch;
 pub mod rhythm;
 pub mod strums;
+pub mod strumsynth;
+pub mod synth;
 pub mod tempo;
+pub mod theory;
 pub mod transcribe;
 pub mod types;

@@ -291,20 +291,7 @@ pub fn analyse_frames(x: &[f32], params: &PitchParams, progress: &mut dyn FnMut(
         }
     }
 
-    FrameData {
-        params: params.clone(),
-        n_frames,
-        k: k_bins,
-        peak_off,
-        peak_f,
-        peak_a,
-        sal,
-        sal_max,
-        flux,
-        flux_low,
-        flux_mid,
-        rms,
-    }
+    FrameData { params: params.clone(), n_frames, k: k_bins, peak_off, peak_f, peak_a, sal, sal_max, flux, flux_low, flux_mid, rms }
 }
 
 pub struct Track {

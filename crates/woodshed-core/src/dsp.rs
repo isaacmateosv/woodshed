@@ -33,9 +33,7 @@ impl RealFft {
     /// Writes |X[k]| for k in 0..=n/2 into `mag`; `x` must hold n samples.
     pub fn magnitude(&mut self, x: &[f64], mag: &mut [f64]) {
         self.input.copy_from_slice(&x[..self.n]);
-        self.plan
-            .process_with_scratch(&mut self.input, &mut self.output, &mut self.scratch)
-            .expect("fft sizes match");
+        self.plan.process_with_scratch(&mut self.input, &mut self.output, &mut self.scratch).expect("fft sizes match");
         for (m, c) in mag.iter_mut().zip(self.output.iter()) {
             *m = (c.re * c.re + c.im * c.im).sqrt();
         }
@@ -95,11 +93,7 @@ pub fn resample(x: &[f32], from: f64, to: f64) -> Vec<f32> {
                 continue;
             }
             let t = center - k as f64;
-            let sinc = if t == 0.0 {
-                1.0
-            } else {
-                (std::f64::consts::PI * t * cutoff).sin() / (std::f64::consts::PI * t * cutoff)
-            };
+            let sinc = if t == 0.0 { 1.0 } else { (std::f64::consts::PI * t * cutoff).sin() / (std::f64::consts::PI * t * cutoff) };
             let win = 0.5 + 0.5 * ((std::f64::consts::PI * t) / half as f64).cos();
             let w = sinc * win;
             acc += x[k as usize] as f64 * w;

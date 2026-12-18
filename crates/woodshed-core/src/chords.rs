@@ -40,6 +40,12 @@ pub fn chord_tones(root: i32, q: ChordQuality) -> Vec<i32> {
 
 /// The chord sounding at time t (chords sorted by time); None in gaps and N spans.
 pub fn chord_at_time(chords: &[Chord], t: f64) -> Option<&Chord> {
+    chord_index_at_time(chords, t).map(|i| &chords[i])
+}
+
+/// Index of the chord sounding at time t: chord spans have an identity (two spans of the same
+/// chord are different chords to a bass line walking between them).
+pub fn chord_index_at_time(chords: &[Chord], t: f64) -> Option<usize> {
     let (mut lo, mut hi, mut j) = (0i64, chords.len() as i64 - 1, -1i64);
     while lo <= hi {
         let m = (lo + hi) >> 1;
@@ -54,7 +60,7 @@ pub fn chord_at_time(chords: &[Chord], t: f64) -> Option<&Chord> {
         return None;
     }
     let c = &chords[j as usize];
-    if c.q != ChordQuality::N && t < c.t + c.d { Some(c) } else { None }
+    if c.q != ChordQuality::N && t < c.t + c.d { Some(j as usize) } else { None }
 }
 
 const HOP: usize = 1024;

@@ -5,7 +5,10 @@ use crate::chords::{DEFAULT_CHORD_OPTIONS, downbeat_from_chords, recognize_chord
 use crate::dsp::{FilterKind, biquad};
 use crate::js::fixed;
 use crate::notes::{ContourInput, DEFAULT_SEGMENT_OPTIONS, refine_articulation, segment};
-use crate::pitch::{DEFAULT_TRACK_OPTIONS, Side, analyse_frames, default_params, drop_accompaniment, extend_tails, filter_contours, prefer_sub_octave, track_lead};
+use crate::pitch::{
+    DEFAULT_TRACK_OPTIONS, Side, analyse_frames, default_params, drop_accompaniment, extend_tails, filter_contours, prefer_sub_octave,
+    track_lead,
+};
 use crate::strums::{detect_strums, strum_candidates};
 use crate::tempo::track_beats;
 use crate::types::{Articulation, CONTOUR_STEP, Contour, Instrument, Note, Part, Settings, SlideOut, Transcription};
@@ -157,7 +160,8 @@ pub fn transcribe(input: &TranscribeInput, progress: &mut dyn FnMut(&str, f64)) 
         drop_accompaniment(&mut tr, hop, if part == Part::Bass { Side::Above } else { Side::Below });
         extend_tails(&fd, &mut tr, 3.0);
         progress("Finding notes and techniques", 0.8);
-        let seg_in = ContourInput { midi: &tr.midi, energy: &tr.energy, bright: Some(&tr.bright), strength: &tr.strength, flux: &fd.flux, hop, t0 };
+        let seg_in =
+            ContourInput { midi: &tr.midi, energy: &tr.energy, bright: Some(&tr.bright), strength: &tr.strength, flux: &fd.flux, hop, t0 };
         let mut seg = segment(&seg_in, &DEFAULT_SEGMENT_OPTIONS);
         refine_articulation(&mut seg.notes, Some(&seg.evidence));
         if part == Part::Bass {
@@ -178,7 +182,8 @@ pub fn transcribe(input: &TranscribeInput, progress: &mut dyn FnMut(&str, f64)) 
         }
         tuning_cents = seg.tuning_cents;
         let step = 4usize;
-        let data: Vec<i32> = seg.corrected.iter().step_by(step).map(|v| if v.is_nan() { 0 } else { crate::js::jround(v * 100.0) as i32 }).collect();
+        let data: Vec<i32> =
+            seg.corrected.iter().step_by(step).map(|v| if v.is_nan() { 0 } else { crate::js::jround(v * 100.0) as i32 }).collect();
         contour = Some(Contour { hop: hop * step as f64, data });
         notes = seg.notes;
     }

@@ -141,9 +141,13 @@ pub fn rhythm_cells(placed: &[Placed], idx: &[usize]) -> Vec<RhythmCell> {
     let mut cells: BTreeMap<i64, RhythmCell> = BTreeMap::new();
     for (local, &ni) in idx.iter().enumerate() {
         let Some(p) = placed.get(ni) else { continue };
-        let c = cells
-            .entry(p.beat)
-            .or_insert_with(|| RhythmCell { beat: p.beat, sub: p.sub, slots: vec![None; p.sub], syllables: String::new(), word: None });
+        let c = cells.entry(p.beat).or_insert_with(|| RhythmCell {
+            beat: p.beat,
+            sub: p.sub,
+            slots: vec![None; p.sub],
+            syllables: String::new(),
+            word: None,
+        });
         if c.sub == p.sub {
             c.slots[p.slot] = Some(local);
         }
@@ -163,7 +167,8 @@ pub fn rhythm_cells(placed: &[Placed], idx: &[usize]) -> Vec<RhythmCell> {
     }
     for c in full.iter_mut() {
         let syl = syllables(c.sub);
-        c.syllables = c.slots.iter().enumerate().map(|(i, s)| if s.is_none() { "·" } else { syl[i % syl.len()] }).collect::<Vec<_>>().join(" ");
+        c.syllables =
+            c.slots.iter().enumerate().map(|(i, s)| if s.is_none() { "·" } else { syl[i % syl.len()] }).collect::<Vec<_>>().join(" ");
         let key = format!("{}:{}", c.sub, c.slots.iter().map(|s| if s.is_none() { '0' } else { '1' }).collect::<String>());
         c.word = word(&key).map(String::from);
     }
