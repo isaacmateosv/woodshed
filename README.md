@@ -1,1 +1,101 @@
-# woodshed
+# Woodshed
+
+> **woodshed** (verb, musicians' slang): to go somewhere private and practise until the hard part is easy.
+
+Pick a track and choose the part you want to learn: the **lead line**, the **rhythm guitar** or the **bass**. Woodshed works out what that player does. Then it turns it into something you can learn from:
+
+- tab and fingering;
+- the key, and the scale behind each phrase;
+- the techniques used;
+- mnemonics that make it stick;
+- drills that build it back up.
+
+Then it listens to you play it and tells you how close you are.
+
+Everything runs on your own machine. There is no account, no upload and no telemetry.
+
+## What it does
+
+| Step | What you get |
+|---|---|
+| **Choose a track and a part** | Lead, rhythm or bass, and the section you care about. |
+| **Separate** (optional) | On-device stem separation pulls the bass, or the guitars and keys, out of the mix before analysis. It also gives you a backing track *without* your part to play over. |
+| **Analyse** | <ul><li>Lead and bass: notes with string and fret, plus bends, slides, hammer-ons, pull-offs, taps and vibrato.</li><li>Rhythm: chords, chord changes and the strum pattern.</li><li>All parts: tempo and the beat grid.</li></ul> |
+| **Learn** | <ul><li>Which key it is in, and why.</li><li>The scale and fretboard box each phrase sits in, and the chord tones it aims for.</li><li>Interval songs and phrase shapes.</li><li>Notes on each technique, and mnemonics.</li></ul> |
+| **Practise** | Loop any phrase at any speed. Spaced repetition brings back the phrases you find hard. |
+| **Score** | Play along and Woodshed listens to each note you play. It grades pitch, timing and how much of the phrase you covered, phrase by phrase, and gives one concrete tip at a time. |
+
+## Status
+
+This repository is the native Rust rewrite of a working web prototype, which lives in `web/`. The Rust engine is ported function by function from the prototype and checked against it.
+
+| Area | State |
+|---|---|
+| Analysis engine (`woodshed-core`) | **Done.** On the golden tracks, its output matches the prototype value for value. |
+| Teaching layer: theory, fretboard fingering, chord shapes, lessons | **Done.** All six golden lessons match the prototype word for word. |
+| Built-in example tracks (original material, no song is quoted) | **Done.** The synthesised audio matches the prototype sample for sample. |
+| Play-along scoring | In progress |
+| On-device stem separation (`woodshed-stems`) | In progress |
+| Audio I/O, command-line tool, desktop app | In progress |
+
+## Architecture
+
+```mermaid
+flowchart LR
+    app["woodshed-app<br/><i>desktop UI (egui)</i>"]
+    cli["woodshed-cli<br/><i>analyse · separate · score</i>"]
+    core["woodshed-core<br/><i>analysis · lessons · scoring</i><br/>pure and deterministic"]
+    audio["woodshed-audio<br/><i>decode · resample · time-stretch · devices</i>"]
+    stems["woodshed-stems<br/><i>MDX-Net separation (tract)</i>"]
+    app --> core & audio & stems
+    cli --> core & audio & stems
+```
+
+Design rules:
+
+- **A pure core.** `woodshed-core` does no I/O, reads no clock and starts no threads. Callers pass samples and timestamps in and get plain data back. So one engine serves:
+  - the desktop app and the command-line tool;
+  - the tests;
+  - later, WebAssembly.
+- **Exact parity, not "roughly the same".** The port copies the prototype's JavaScript number behaviour where it changes an answer:
+  - `Math.round` rounds halves up;
+  - `toFixed` rounds the exact binary value;
+  - object keys keep JavaScript's order;
+  - `Float32Array` storage is reproduced.
+
+  So the golden tests can demand identical output. A regression shows up as a named difference, not as drift.
+- **No unsafe code of our own.** `unsafe_code = "forbid"` applies across the whole workspace.
+- **Models are data, never code.** Separation models are downloaded only after you agree. Each file is checked against a SHA-256 hash pinned in the source and has a size cap. The models run in a pure-Rust inference engine.
+
+Details are in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). The threat model is in [`SECURITY.md`](SECURITY.md).
+
+## Building
+
+You need Rust 1.88 or newer. On Linux you also need the ALSA headers: `libasound2-dev` on Debian or Ubuntu.
+
+```sh
+cargo test --workspace          # engine, parity and lesson tests
+cargo clippy --workspace --all-targets -- -D warnings
+```
+
+To work on the web prototype:
+
+```sh
+cd web
+npm ci
+npm run typecheck
+npm test
+npm run build                   # writes web/dist/index.html, a single file
+```
+
+The golden files in `testdata/` come from the prototype: run `node tools/golden.ts ../testdata` from `web/`. The tests in `crates/woodshed-core/tests` check the Rust port against them.
+
+## Using it responsibly
+
+Woodshed is a study tool for music you have the right to use. Its analysis, stems and backing tracks stay on your machine, and the app never shares them. Do not commit copyrighted recordings to this repository: `.gitignore` already keeps local audio and models out.
+
+The separation models are third-party (KUIELab's MDX-Net, as distributed by the Ultimate Vocal Remover project). They are not part of this repository. Check their licence before any commercial use.
+
+## Licence
+
+No licence has been chosen yet, so the default applies: all rights reserved.

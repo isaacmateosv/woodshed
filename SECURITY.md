@@ -1,0 +1,40 @@
+# Security
+
+## Reporting a vulnerability
+
+Please report vulnerabilities privately through GitHub: open the repository's **Security** tab and choose **Report a vulnerability**. Do not open a public issue. Only the `main` branch receives fixes while the project is before 1.0.
+
+## Threat model
+
+Woodshed is a local desktop app. It exists to protect three things:
+
+- the user's machine;
+- the user's recordings and practice history;
+- the user's trust that nothing leaves the machine.
+
+| Boundary | Risk | Mitigation |
+|---|---|---|
+| Audio files from anywhere | A malformed file makes the decoder crash, hang or exhaust memory | <ul><li>Decoding runs in a pure-Rust decoder (symphonia).</li><li>File size and duration are capped before anything is buffered.</li><li>Errors are returned as values, never as panics across the UI.</li></ul> |
+| Imported songs and lessons (JSON) | Injection, oversized input, nonsense values | <ul><li>Imports go through typed deserialisation, with size caps and range checks.</li><li>The UI draws text as text, so there is no HTML or script surface.</li><li>Unknown fields are ignored.</li></ul> |
+| Model download | A swapped or tampered model, a downgrade or a man in the middle | <ul><li>Models are downloaded only after the user agrees.</li><li>Only HTTPS is used, and the URLs are compiled into the app.</li><li>Each file must match a SHA-256 hash pinned in the source, and has a size cap.</li><li>The file is written to a temporary name and renamed only once verified.</li></ul> |
+| Model execution | A malicious graph | <ul><li>Models are data. A pure-Rust engine (tract) evaluates them; it runs no native plugins and no custom operators.</li><li>The pinned hashes prevent substitution.</li></ul> |
+| Microphone and line-in | Covert capture | <ul><li>Capture starts only when the user starts a take.</li><li>Takes stay in memory unless the user saves them.</li></ul> |
+| Network | Silent data exfiltration | <ul><li>There is no telemetry, no account and no analytics.</li><li>The only outbound request is the model download the user agreed to.</li></ul> |
+| Supply chain | A compromised or vulnerable dependency or CI action | <ul><li>`Cargo.lock` and `package-lock.json` are committed.</li><li>`cargo-deny` checks advisories, licences and sources.</li><li>Dependabot proposes updates.</li><li>CI runs with a read-only token and uses third-party actions pinned to commit hashes.</li></ul> |
+| Our own code | Memory-safety bugs | <ul><li>`unsafe_code = "forbid"` applies to the whole workspace.</li><li>Fuzz-style tests are planned for the decoders' boundaries.</li></ul> |
+
+The following are out of scope:
+
+- a compromised operating system;
+- other software on the same machine with the same privileges;
+- the legal status of audio the user chooses to analyse.
+
+## Dependencies that use `unsafe`
+
+Our crates contain no `unsafe` code. Some dependencies do use it internally:
+
+- **FFT and inference kernels** (realfft, tract), for SIMD;
+- **audio device access** (cpal);
+- **GPU and windowing** (eframe and its stack).
+
+All of these are widely used and audited projects. `cargo-deny` tracks advisories against them.
