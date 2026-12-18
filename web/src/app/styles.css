@@ -87,6 +87,21 @@ input[type=range] { width: 100%; min-height: 44px; accent-color: var(--fill); }
 .example-bar .seg { background: rgba(0, 0, 0, .28); }
 .example-bar .seg button { color: #eadccb; }
 .example-bar .seg button.on { background: var(--maple); color: #2a170e; }
+/* the part switcher: which instrument of this track you are studying */
+.partsw { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin: 10px 0 4px; max-width: 760px; }
+.psw { flex-direction: column; align-items: flex-start; justify-content: center; gap: 1px; text-align: left; min-height: 56px; padding: 8px 14px;
+  border-radius: 14px; background: rgba(0, 0, 0, .25); border: 1.5px solid rgba(233, 200, 150, .35); color: #f6eee5; }
+.psw:hover { background: rgba(255, 255, 255, .1); }
+.psw.on { background: var(--maple); border-color: var(--maple); color: #2a170e; cursor: default; }
+.psw.missing { border-style: dashed; }
+.psw-name { font-family: var(--title); font-size: 19px; font-weight: 700; line-height: 1.1; }
+.psw-sub { font-size: 13px; opacity: .85; }
+.psw.missing .psw-sub { color: var(--maple); opacity: 1; }
+@media (max-width: 480px) { .psw { padding: 6px 9px; } .psw-name { font-size: 16px; } .psw-sub { font-size: 12px; } }
+.example-note { color: #e6d8c9; font-size: 15px; margin: 4px 0 0; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.part-name .tick { display: inline-grid; place-items: center; width: 20px; height: 20px; margin-right: 8px; border-radius: 5px; border: 1.5px solid var(--line2); font-size: 14px; vertical-align: -3px; }
+.part.on .part-name .tick { background: var(--accent); border-color: var(--accent); color: #fff; }
+.lib-parts { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
 .tabs { display: flex; gap: 2px; margin-top: 14px; overflow-x: auto; }
 .tabs button { border-radius: 12px 12px 0 0; color: #e6d8c9; font-weight: 600; padding: 0 18px; flex: none; }
 .tabs button:hover { background: rgba(255, 255, 255, .08); }
@@ -343,7 +358,8 @@ input[type=range] { width: 100%; min-height: 44px; accent-color: var(--fill); }
 .prog-fill { height: 100%; background: var(--fill); }
 .lib-list { list-style: none; padding: 0; margin: 8px 0; }
 .lib-list li { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 10px; padding: 8px 0; border-top: 1px solid var(--line); }
-.lib-open { flex: 1 1 240px; flex-direction: column; align-items: flex-start; text-align: left; padding: 6px 0; }
+.lib-open-wrap { flex: 1 1 240px; min-width: 0; }
+.lib-open { width: 100%; flex-direction: column; align-items: flex-start; text-align: left; padding: 6px 0; }
 .lib-title { font-size: 17px; font-weight: 700; }
 .lib-list li.current .lib-title { color: var(--accent); }
 .lib-actions { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }

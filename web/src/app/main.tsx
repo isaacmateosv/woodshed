@@ -11,14 +11,14 @@ import { tonicName } from '../engine/theory.ts';
 import type { StrumEvent } from '../engine/strumsynth.ts';
 import { BufferPlayer, MediaPlayer, analysisSignal, audioCtx, decodeFile, wavBlob, ANALYSIS_SR, type PlayRequest } from './audio.ts';
 import { EXAMPLE_TITLES, exampleTranscription } from './examples.ts';
-import { SongStore, fingerprint, newCard, rate, today, type Progress, type SongDoc } from './store.ts';
+import { SongStore, fingerprint, newCard, newId, rate, sameTrack, today, type Progress, type SongDoc } from './store.ts';
 import { hot } from './platform.ts';
 import type { WorkerJob } from './worker.ts';
 import { Seg, Sheet, fmtTime, posBus, usePos } from './ui/common.tsx';
 import { GrooveCard, LeadOverview, NoteFix, PhraseDetail, PhraseStrip, type LabelMode } from './ui/lead.tsx';
 import { ChordFix, RhythmLearn, type Region } from './ui/rhythm.tsx';
 import { ExportView, FixSettings, PracticeView, type LoopTarget } from './ui/practice.tsx';
-import { Library, NewAnalysis, PARTS, type AudioSrc, type NewInit } from './ui/sheets.tsx';
+import { Library, NewAnalysis, PARTS, groupTracks, type AudioSrc, type NewInit } from './ui/sheets.tsx';
 
 const SYNTH_SR = 22050;
 
@@ -27,7 +27,6 @@ const SYNTH_SR = 22050;
 class Engine {
   private url: Promise<string> | null = null;
   private rw: Promise<Worker> | null = null;
-  private abort: ((e: Error) => void) | null = null;
   private rid = 0;
   private wait = new Map<number, { res: (x: Float32Array) => void; rej: (e: Error) => void }>();
   // the worker is one of the page's own files, fetched once and started from a blob: URL
@@ -61,15 +60,18 @@ class Engine {
       this.renderer().then(w => w.postMessage({ ...msg, rid })).catch(e => { this.wait.delete(rid); rej(e); });
     });
   }
+  // one worker per analysis, so the parts of a track are decoded side by side
+  private aborts = new Set<(e: Error) => void>();
   analyse = async (samples: Float32Array, settings: Settings, title: string, id: string, onProgress: (s: string, f: number) => void): Promise<Transcription> => {
-    this.cancel();
     let stopped = false;
-    this.abort = () => { stopped = true; };
-    const w = await this.make();
+    const early = () => { stopped = true; };
+    this.aborts.add(early);
+    const w = await this.make().finally(() => this.aborts.delete(early));
     if (stopped) { w.terminate(); throw new Error('cancelled'); }
     return new Promise((res, rej) => {
-      const done = () => { w.terminate(); this.abort = null; };
-      this.abort = (e: Error) => { done(); rej(e); };
+      const abort = (e: Error) => { done(); rej(e); };
+      const done = () => { w.terminate(); this.aborts.delete(abort); };
+      this.aborts.add(abort);
       w.onmessage = (e: MessageEvent) => {
         const m = e.data;
         if (m.type === 'progress') onProgress(m.stage, m.frac);
@@ -80,7 +82,7 @@ class Engine {
       w.postMessage({ type: 'analyse', samples, settings, title, id }, [samples.buffer]);
     });
   };
-  cancel = () => { this.abort?.(new Error('cancelled')); };
+  cancel = () => { [...this.aborts].forEach(a => a(new Error('cancelled'))); this.aborts.clear(); };
 }
 type DistributiveOmit<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 
@@ -95,7 +97,7 @@ interface TP { speed: number; src: 'rec' | 'synth'; loop: boolean; countIn: bool
 interface Open { doc: SongDoc; example: boolean; audio: AudioSrc | null }
 interface Snap { songId?: string; exPart?: Part; tab?: Tab; sel?: number; chunk?: number | null; barSel?: [number, number] | null; tp?: TP }
 
-const PART_LABEL: Record<Part, string> = { lead: 'Lead guitar', rhythm: 'Rhythm guitar', bass: 'Bass' };
+const PART_LABEL: Record<Part, string> = { lead: 'Solo / lead guitar', rhythm: 'Rhythm guitar', bass: 'Bass' };
 const TABS: { v: Tab; label: string }[] = [{ v: 'learn', label: 'Learn' }, { v: 'practice', label: 'Practice' }, { v: 'fix', label: 'Fix' }, { v: 'export', label: 'Export' }];
 
 function exampleDoc(part: Part, progress?: Progress): SongDoc {
@@ -353,6 +355,44 @@ function App({ boot }: { boot: Snap }) {
     synthCache.current = null;
   };
 
+  // ---- the part switcher: the parts of this track decoded so far ----
+  const siblings = useMemo(() => {
+    const m: Partial<Record<Part, SongDoc>> = { [open.doc.part]: open.doc };
+    // the built-in example has all three parts
+    if (open.example) for (const p of PARTS) if (p.v !== open.doc.part) m[p.v] = exampleDoc(p.v, exProgress.current[p.v]);
+    if (!open.example) for (const d of library ?? []) if (d.part !== open.doc.part && sameTrack(open.doc, d) && (!m[d.part] || m[d.part]!.updated < d.updated)) m[d.part] = d;
+    return m;
+  }, [open.doc, open.example, library]);
+  const canDecode = !open.example && !!open.audio?.file && !!open.audio.buf;
+  const switchTo = (doc: SongDoc) => {
+    openDoc(doc, null, true);
+    // keep the section (Learn, Practise...) and play-along mode; the selection belongs to the old part
+    setSel(0); setChunk(null); setBarSel(null); setCustom(null); setHist([]); setMode(doc.part === 'bass' ? 'role' : 'deg');
+  };
+  const decodePart = (p: Part) => {
+    if (!canDecode) return;
+    const s = open.doc.tr.settings;
+    let group = open.doc.group;
+    if (!group) {
+      // older songs were saved one part at a time: tie this track's parts together from now on
+      group = newId();
+      const g = group;
+      updateDoc(d => ({ ...d, group: g }));
+      for (const d of Object.values(siblings)) if (d && d.id !== open.doc.id && !d.group) { const nd = { ...d, group: g }; store.save(nd).then(() => setLibrary(lib => (lib ?? []).map(x => (x.id === nd.id ? nd : x)))).catch(() => {}); }
+    }
+    const tuning = Object.values(siblings).find(d => d && (p === 'bass') === (d.part === 'bass'))?.tr.settings.tuning;
+    setNewInit({ file: open.audio!.file!, buf: open.audio!.buf!, url: open.audio!.url, a: s.start, b: s.end || open.audio!.buf!.duration, channel: s.channel, title: open.doc.title, part: p, group, tuning });
+    setSheet('new');
+  };
+  const goPart = (p: Part) => {
+    touched.current = true;
+    if (open.example) { const t = tab; openExample(p); setTab(t); return; }
+    const d = siblings[p];
+    if (d) switchTo(d);
+    else if (canDecode) decodePart(p);
+    else showToast(`The ${PART_LABEL[p].toLowerCase()} of this track has not been decoded yet. Attach the track to decode it.`);
+  };
+
   // the example's "recording" is synthesised in the worker
   useEffect(() => {
     if (!open.example || open.audio) return;
@@ -411,7 +451,11 @@ function App({ boot }: { boot: Snap }) {
   const keyRef = useRef<(e: KeyboardEvent) => void>(() => {});
   keyRef.current = e => {
     const tg = e.target as HTMLElement;
-    if (sheet || e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|SELECT|TEXTAREA|BUTTON|SUMMARY)$/.test(tg.tagName) || tg.isContentEditable) return;
+    if (sheet || e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|SELECT|TEXTAREA)$/.test(tg.tagName) || tg.isContentEditable) return;
+    // part keys work even while a button has focus (right after clicking the switcher)
+    if (e.key === '1' || e.key === '2' || e.key === '3') { const p = PARTS[Number(e.key) - 1].v; if (p !== part) { e.preventDefault(); goPart(p); } return; }
+    // a focused button or summary keeps its own space and arrow keys
+    if (/^(BUTTON|SUMMARY)$/.test(tg.tagName)) return;
     if (e.key === ' ') { e.preventDefault(); play(); }
     else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
       const d = e.key === 'ArrowRight' ? 1 : -1;
@@ -492,39 +536,36 @@ function App({ boot }: { boot: Snap }) {
         <div class="top-in">
           <div class="brand" aria-label="Woodshed">Woodshed</div>
           <div class="top-actions">
-            <button type="button" class="on-wood" onClick={() => setSheet('library')}>Library{library?.length ? ` · ${library.length}` : ''}</button>
+            <button type="button" class="on-wood" onClick={() => setSheet('library')}>Library{library?.length ? ` · ${groupTracks(library).length}` : ''}</button>
             <button type="button" class="primary" onClick={() => { setNewInit(null); setSheet('new'); }}>New analysis</button>
           </div>
         </div>
         <div class="song-in">
           <div class="meta">{PART_LABEL[part]}{keyName ? ` · ${keyName}` : ''} · {Math.round(grid.bpm)} BPM · {fmtTime(open.doc.tr.duration)}</div>
           <h1>{open.doc.title}</h1>
+          <nav class="partsw" aria-label="Part you are studying">
+            {PARTS.map((p, i) => {
+              const d = siblings[p.v];
+              const on = p.v === part;
+              const sub = on ? 'Studying now' : d ? (p.v === 'rhythm' ? `Ready · ${new Set((d.tr.chords ?? []).filter(c => c.q !== 'N').map(c => `${c.root}${c.q}`)).size} chords` : `Ready · ${d.tr.notes.length} notes`) : canDecode ? 'Not decoded yet · decode' : 'Not decoded yet';
+              return (
+                <button type="button" key={p.v} class={`psw${on ? ' on' : ''}${d ? '' : ' missing'}`} aria-current={on ? 'true' : undefined}
+                  aria-keyshortcuts={String(i + 1)} title={`${p.label} (key ${i + 1})`} onClick={() => { if (!on) goPart(p.v); }}>
+                  <span class="psw-name">{p.label}</span>
+                  <span class="psw-sub">{sub}</span>
+                </button>
+              );
+            })}
+          </nav>
           {open.example ? (
-            <div class="example-bar">
-              <p>Built-in example: original music written for this app, with synthesised audio.</p>
-              <Seg id="ex-part" label="Example part" value={part} options={PARTS.map(p => ({ v: p.v, label: p.label }))} onChange={v => { touched.current = true; openExample(v); }} />
-            </div>
-          ) : (
-            <div class="example-bar">
-              {open.audio?.file && open.audio.buf ? (
-                <p>Study another part of this track:{' '}
-                  {PARTS.filter(p => p.v !== part).map(p => (
-                    <button type="button" key={p.v} class="on-wood small" onClick={() => {
-                      const s = open.doc.tr.settings;
-                      setNewInit({ file: open.audio!.file!, buf: open.audio!.buf!, url: open.audio!.url, a: s.start, b: s.end || open.audio!.buf!.duration, channel: s.channel, title: open.doc.title, part: p.v });
-                      setSheet('new');
-                    }}>{p.label}</button>
-                  ))}
-                </p>
-              ) : (
-                <p>
-                  <input ref={attachRef} id="attach" type="file" accept="audio/*,video/*" class="visually-hidden" onChange={e => { const f = (e.currentTarget as HTMLInputElement).files?.[0]; if (f) attach(f); (e.currentTarget as HTMLInputElement).value = ''; }} />
-                  {open.audio ? 'Recording attached.' : 'The recording stays on your device and is not saved. '}
-                  {!open.audio && <label for="attach" class="on-wood small filebtn">Attach the track to hear it</label>}
-                </p>
-              )}
-            </div>
-          )}
+            <p class="example-note">Built-in example: original music written for this app, with synthesised audio.</p>
+          ) : !open.audio ? (
+            <p class="example-note">
+              <input ref={attachRef} id="attach" type="file" accept="audio/*,video/*" class="visually-hidden" onChange={e => { const f = (e.currentTarget as HTMLInputElement).files?.[0]; if (f) attach(f); (e.currentTarget as HTMLInputElement).value = ''; }} />
+              The recording stays on your device and is not saved.{' '}
+              <label for="attach" class="on-wood small filebtn">Attach the track to hear it</label>
+            </p>
+          ) : null}
           <div class="tabs" role="tablist" aria-label="Sections">
             {TABS.map(t => <button type="button" role="tab" key={t.v} id={`tab-${t.v}`} aria-selected={tab === t.v} aria-controls="panel" class={tab === t.v ? 'on' : ''} onClick={() => { touched.current = true; setTab(t.v); }}>{t.label}</button>)}
           </div>
@@ -597,12 +638,18 @@ function App({ boot }: { boot: Snap }) {
 
       <Sheet open={sheet === 'new'} onClose={() => { engine.cancel(); setSheet(null); }} title="New analysis" wide>
         <NewAnalysis init={newInit} analyse={engine.analyse} cancel={engine.cancel} storeNote={storeNote}
-          onDone={(doc, audio) => {
+          onDone={(docs, audio) => {
             setSheet(null);
-            openDoc(doc, audio);
+            if (!docs.length) return;
+            // adding one part to a track keeps the section the player was in
+            const adding = docs.length === 1 && !!newInit?.group;
+            const first = docs[0];
+            setLibrary(lib => [...docs, ...(lib ?? []).filter(x => !docs.some(d => d.id === x.id))]);
+            if (adding) { const t = tab; openDoc(first, audio); setTab(t); } else openDoc(first, audio);
             if (store.mode === 'db' || store.mode === 'local') {
-              store.save(doc).then(() => setLibrary(lib => [doc, ...(lib ?? []).filter(x => x.id !== doc.id)])).catch(e => showToast(e instanceof Error ? e.message : 'Could not save.'));
+              Promise.all(docs.map(d => store.save(d))).catch(e => showToast(e instanceof Error ? e.message : 'Could not save.'));
             } else showToast('Saving is unavailable here. Use Export to keep this analysis.');
+            if (docs.length > 1) showToast(`Decoded ${docs.length} parts. Switch between them at the top, or press 1, 2 and 3.`);
           }} />
       </Sheet>
       <Sheet open={sheet === 'library'} onClose={() => setSheet(null)} title="Library">

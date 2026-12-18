@@ -18,6 +18,7 @@ export interface SongDoc {
   ov: Overrides;
   progress: Progress;
   fp?: string;            // fingerprint of the source audio, to recognise it when re-attached
+  group?: string;         // the parts of one track analysed together share a group
 }
 export interface SongMeta { id: string; title: string; part: Part; updated: number; key?: string }
 
@@ -197,7 +198,15 @@ export function cleanSong(o: unknown): SongDoc {
     ov: cleanOverrides(r.ov),
     progress: cleanProgress(r.progress),
     fp: str(r.fp, 80),
+    group: str(r.group, 40)?.replace(/[^\w-]/g, '') || undefined,
   };
+}
+
+/** Songs that are parts of the same track and section: analysed together, or (older songs) from the same audio. */
+export function sameTrack(a: SongDoc, b: SongDoc): boolean {
+  if (a.id === b.id) return true;
+  if (a.group || b.group) return !!a.group && a.group === b.group;
+  return !!a.fp && a.fp === b.fp && a.tr.settings.start === b.tr.settings.start && a.tr.settings.end === b.tr.settings.end;
 }
 
 // ---------- the store ----------

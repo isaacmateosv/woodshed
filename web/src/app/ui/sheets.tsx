@@ -4,16 +4,16 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import type { ChannelMode, Part, Settings, Transcription } from '../../engine/types.ts';
 import { TUNINGS } from '../../engine/fretboard.ts';
 import { ANALYSIS_SR, MAX_FILE_MB, MAX_REGION_S, MediaPlayer, analysisSignal, decodeFile, peaks } from '../audio.ts';
-import { cleanSong, fingerprint, newId, type SongDoc } from '../store.ts';
+import { cleanSong, fingerprint, newId, sameTrack, type SongDoc } from '../store.ts';
 import { Seg, fmtTime } from './common.tsx';
 import { Waveform } from './svg.tsx';
 
 export interface AudioSrc { url: string; offset: number; file?: File; buf?: AudioBuffer }
-export interface NewInit { file: File; buf: AudioBuffer; url: string; a: number; b: number; channel: ChannelMode; title: string; part: Part; tuning?: string }
+export interface NewInit { file: File; buf: AudioBuffer; url: string; a: number; b: number; channel: ChannelMode; title: string; part?: Part; group?: string; tuning?: string }
 export type Analyse = (samples: Float32Array, settings: Settings, title: string, id: string, onProgress: (stage: string, frac: number) => void) => Promise<Transcription>;
 
 export const PARTS: { v: Part; label: string; about: string }[] = [
-  { v: 'lead', label: 'Lead guitar', about: 'Solos, riffs and melodies: tab, scales, techniques, phrase by phrase.' },
+  { v: 'lead', label: 'Solo / lead', about: 'Solos, riffs and melodies: tab, scales, techniques, phrase by phrase.' },
   { v: 'rhythm', label: 'Rhythm guitar', about: 'Chords and strumming: the chart, shapes, the strum pattern, change drills.' },
   { v: 'bass', label: 'Bass', about: 'The bass line and how it locks to the chords: tab, groove, each note’s job.' },
 ];
@@ -22,7 +22,7 @@ const AUDIO_EXT = /\.(mp3|wav|m4a|aac|flac|ogg|oga|opus|mp4|m4v|mov|webm|aif|aif
 
 export function NewAnalysis({ init, analyse, cancel, onDone, storeNote }: {
   init: NewInit | null; analyse: Analyse; cancel: () => void;
-  onDone: (doc: SongDoc, audio: AudioSrc) => void; storeNote: string;
+  onDone: (docs: SongDoc[], audio: AudioSrc) => void; storeNote: string;
 }) {
   const [file, setFile] = useState<File | null>(init?.file ?? null);
   const [buf, setBuf] = useState<AudioBuffer | null>(init?.buf ?? null);
@@ -30,8 +30,10 @@ export function NewAnalysis({ init, analyse, cancel, onDone, storeNote }: {
   const [pk, setPk] = useState<number[]>(() => (init?.buf ? peaks(init.buf, 240) : []));
   const [a, setA] = useState(init?.a ?? 0);
   const [b, setB] = useState(init?.b ?? 0);
-  const [part, setPart] = useState<Part>(init?.part ?? 'lead');
-  const [tuning, setTuning] = useState(init?.tuning ?? (init?.part === 'bass' ? 'bass' : 'std'));
+  // all three parts by default; one part when adding a missing part to a track
+  const [parts, setParts] = useState<Set<Part>>(() => new Set(init?.part ? [init.part] : PARTS.map(p => p.v)));
+  const [gTuning, setGTuning] = useState(init?.part !== 'bass' && init?.tuning ? init.tuning : 'std');
+  const [bTuning, setBTuning] = useState(init?.part === 'bass' && init?.tuning ? init.tuning : 'bass');
   const [channel, setChannel] = useState<ChannelMode>(init?.channel ?? 'mix');
   const [title, setTitle] = useState(init?.title ?? '');
   const [status, setStatus] = useState<'idle' | 'decoding' | 'ready' | 'analysing'>(init?.buf ? 'ready' : 'idle');
@@ -57,10 +59,8 @@ export function NewAnalysis({ init, analyse, cancel, onDone, storeNote }: {
     };
   }, []);
 
-  useEffect(() => {
-    if (part === 'bass' && !tuning.startsWith('bass')) setTuning('bass');
-    if (part !== 'bass' && tuning.startsWith('bass')) setTuning('std');
-  }, [part]);
+  const chosen = PARTS.filter(p => parts.has(p.v));
+  const toggle = (p: Part) => setParts(s => { const n = new Set(s); if (n.has(p)) { if (n.size > 1) n.delete(p); } else n.add(p); return n; });
 
   const dur = buf?.duration ?? 0;
   const pick = async (f: File) => {
@@ -103,13 +103,36 @@ export function NewAnalysis({ init, analyse, cancel, onDone, storeNote }: {
     try {
       const x = await analysisSignal(buf, channel, a, b);
       const fp = fingerprint(x, ANALYSIS_SR);
-      const id = newId();
       const name = title.trim().slice(0, 120) || 'Untitled track';
-      const settings: Settings = { part, instrument: part === 'bass' ? 'bass' : 'guitar', tuning, channel, start: a, end: b };
-      const tr = await analyse(x, settings, name, id, (stage, frac) => { if (alive.current) setProg({ stage, frac }); });
+      const group = init?.group ?? newId();
+      // the parts are decoded side by side, as many at once as the device has cores to spare
+      const lanes = Math.max(1, Math.min(chosen.length, (navigator.hardwareConcurrency || 2) - 1));
+      const fracs = chosen.map(() => 0);
+      const show = () => {
+        if (!alive.current) return;
+        const total = fracs.reduce((a, v) => a + v, 0) / chosen.length;
+        const stage = chosen.length > 1 ? `Decoding ${chosen.map((p, i) => `${p.label} ${Math.round(fracs[i] * 100)}%`).join(' · ')}` : last;
+        setProg({ stage, frac: total });
+      };
+      let last = '';
+      const one = async (i: number): Promise<SongDoc> => {
+        const p = chosen[i];
+        const id = newId();
+        const tuning = p.v === 'bass' ? bTuning : gTuning;
+        const settings: Settings = { part: p.v, instrument: p.v === 'bass' ? 'bass' : 'guitar', tuning, channel, start: a, end: b };
+        // the worker takes ownership of the samples it gets, so each part gets its own copy
+        const tr = await analyse(x.slice(), settings, name, id, (stage, frac) => { fracs[i] = frac; last = stage; show(); });
+        fracs[i] = 1; show();
+        return { v: 1, id, title: name, created: Date.now(), updated: Date.now(), part: p.v, tr, ov: {}, progress: { cards: {}, log: {} }, fp, group };
+      };
+      const docs: SongDoc[] = new Array(chosen.length);
+      let next = 0;
+      await Promise.all(Array.from({ length: lanes }, async () => {
+        while (next < chosen.length) { const i = next++; docs[i] = await one(i); }
+      })).catch(e => { cancel(); throw e; });
       if (!alive.current) return;
       handed.current = true;
-      onDone({ v: 1, id, title: name, created: Date.now(), updated: Date.now(), part, tr, ov: {}, progress: { cards: {}, log: {} }, fp }, { url, offset: a, file, buf });
+      onDone(docs, { url, offset: a, file, buf });
     } catch (e) {
       if (!alive.current) return;
       setStatus('ready');
@@ -117,7 +140,9 @@ export function NewAnalysis({ init, analyse, cancel, onDone, storeNote }: {
       if (m !== 'cancelled') setErr(m);
     }
   };
-  const tunings = TUNINGS.filter(t => (part === 'bass' ? t.id.startsWith('bass') : !t.id.startsWith('bass')));
+  const gTunings = TUNINGS.filter(t => !t.id.startsWith('bass'));
+  const bTunings = TUNINGS.filter(t => t.id.startsWith('bass'));
+  const hasGuitar = parts.has('lead') || parts.has('rhythm');
   const busy = status === 'analysing' || status === 'decoding';
 
   return (
@@ -135,11 +160,12 @@ export function NewAnalysis({ init, analyse, cancel, onDone, storeNote }: {
           </div>
         </li>
         <li>
-          <h3>What to study</h3>
-          <div class="parts" role="radiogroup" aria-label="Part to study">
+          <h3>Parts to decode</h3>
+          <p class="fine">All three are decoded by default, so you can switch between them at the top of the page. Untick the ones you do not need.</p>
+          <div class="parts" role="group" aria-label="Parts to decode">
             {PARTS.map(p => (
-              <button type="button" role="radio" aria-checked={part === p.v} key={p.v} class={`part${part === p.v ? ' on' : ''}`} onClick={() => setPart(p.v)} disabled={status === 'analysing'}>
-                <span class="part-name">{p.label}</span>
+              <button type="button" role="checkbox" aria-checked={parts.has(p.v)} key={p.v} class={`part${parts.has(p.v) ? ' on' : ''}`} onClick={() => toggle(p.v)} disabled={status === 'analysing' || (parts.has(p.v) && parts.size === 1)}>
+                <span class="part-name"><span class="tick" aria-hidden="true">{parts.has(p.v) ? '✓' : ''}</span>{p.label}</span>
                 <span class="part-about">{p.about}</span>
               </button>
             ))}
@@ -159,7 +185,7 @@ export function NewAnalysis({ init, analyse, cancel, onDone, storeNote }: {
               <button type="button" class="secondary" onClick={togglePreview} disabled={status === 'analysing'}>{previewing ? 'Stop' : 'Listen to this section'}</button>
               <span class="fine">{fmtTime(b - a)} selected{dur > MAX_REGION_S ? ` (up to ${MAX_REGION_S / 60} minutes)` : ''}</span>
             </div>
-            <p class="fine">{part === 'lead' ? 'Shorter sections give cleaner lessons: one solo or one riff at a time.' : 'Choose a verse or chorus without a guitar solo on top: the chords come through much more clearly.'}</p>
+            <p class="fine">{parts.has('lead') ? 'Shorter sections give cleaner lessons: one solo or one riff at a time.' : 'Choose a verse or chorus without a guitar solo on top: the chords come through much more clearly.'}</p>
           </li>
         )}
         {buf && (
@@ -168,10 +194,18 @@ export function NewAnalysis({ init, analyse, cancel, onDone, storeNote }: {
             <div class="form-grid">
               <label for="nw-title">Title</label>
               <input id="nw-title" type="text" maxLength={120} value={title} onInput={e => setTitle((e.currentTarget as HTMLInputElement).value)} autoComplete="off" />
-              <label for="nw-tuning">Tuning</label>
-              <select id="nw-tuning" value={tuning} onChange={e => setTuning((e.currentTarget as HTMLSelectElement).value)}>
-                {tunings.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
-              </select>
+              {hasGuitar && <label for="nw-tuning">Guitar tuning</label>}
+              {hasGuitar && (
+                <select id="nw-tuning" value={gTuning} onChange={e => setGTuning((e.currentTarget as HTMLSelectElement).value)}>
+                  {gTunings.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+                </select>
+              )}
+              {parts.has('bass') && <label for="nw-btuning">Bass tuning</label>}
+              {parts.has('bass') && (
+                <select id="nw-btuning" value={bTuning} onChange={e => setBTuning((e.currentTarget as HTMLSelectElement).value)}>
+                  {bTunings.map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
+                </select>
+              )}
               <label for="nw-ch">Listen to</label>
               <select id="nw-ch" value={channel} onChange={e => setChannel((e.currentTarget as HTMLSelectElement).value as ChannelMode)}>
                 <option value="mix">The whole mix</option>
@@ -193,7 +227,7 @@ export function NewAnalysis({ init, analyse, cancel, onDone, storeNote }: {
       ) : (
         <div class="btn-row end">
           <span class="fine">{storeNote}</span>
-          <button type="submit" class="primary" disabled={!buf || status !== 'ready'}>Analyse the {PARTS.find(p => p.v === part)!.label.toLowerCase()}</button>
+          <button type="submit" class="primary" disabled={!buf || status !== 'ready'}>{chosen.length === PARTS.length ? 'Decode all three parts' : `Decode the ${chosen.map(p => p.label.toLowerCase()).join(' and ')}`}</button>
         </div>
       )}
     </form>
@@ -201,6 +235,16 @@ export function NewAnalysis({ init, analyse, cancel, onDone, storeNote }: {
 }
 
 // ------------------------------------------------------------------ library
+
+/** One entry per track: its parts together, newest first. */
+export function groupTracks(docs: SongDoc[]): { d: SongDoc; all: SongDoc[] }[] {
+  const out: { d: SongDoc; all: SongDoc[] }[] = [];
+  for (const doc of docs) {
+    const g = out.find(t => sameTrack(t.d, doc));
+    if (g) g.all.push(doc); else out.push({ d: doc, all: [doc] });
+  }
+  return out;
+}
 
 export function Library({ docs, mode, currentId, onOpen, onRename, onDelete, onImport }: {
   docs: SongDoc[] | null; mode: string; currentId: string | null;
@@ -227,10 +271,10 @@ export function Library({ docs, mode, currentId, onOpen, onRename, onDelete, onI
         </div>
       ) : (
         <ul class="lib-list">
-          {docs.map(d => (
-            <li key={d.id} class={d.id === currentId ? 'current' : ''}>
+          {groupTracks(docs).map(({ d, all }) => (
+            <li key={d.id} class={all.some(x => x.id === currentId) ? 'current' : ''}>
               {renaming === d.id ? (
-                <form class="inline" onSubmit={e => { e.preventDefault(); if (name.trim()) onRename(d, name.trim().slice(0, 120)); setRenaming(null); }}>
+                <form class="inline" onSubmit={e => { e.preventDefault(); if (name.trim()) all.forEach(x => onRename(x, name.trim().slice(0, 120))); setRenaming(null); }}>
                   <label class="visually-hidden" for={`rn-${d.id}`}>New title</label>
                   <input id={`rn-${d.id}`} type="text" value={name} maxLength={120} onInput={e => setName((e.currentTarget as HTMLInputElement).value)} />
                   <button type="submit" class="primary small">Save</button>
@@ -238,14 +282,21 @@ export function Library({ docs, mode, currentId, onOpen, onRename, onDelete, onI
                 </form>
               ) : (
                 <>
-                  <button type="button" class="lib-open" onClick={() => onOpen(d)}>
-                    <span class="lib-title">{d.title}</span>
-                    <span class="sub">{PARTS.find(p => p.v === d.part)?.label} · {fmtTime(d.tr.duration)} · {new Date(d.updated).toLocaleDateString()}</span>
-                  </button>
+                  <div class="lib-open-wrap">
+                    <button type="button" class="lib-open" onClick={() => onOpen(d)}>
+                      <span class="lib-title">{d.title}</span>
+                      <span class="sub">{fmtTime(d.tr.duration)} · {new Date(d.updated).toLocaleDateString()}</span>
+                    </button>
+                    <span class="lib-parts" aria-label="Decoded parts">
+                      {PARTS.filter(p => all.some(x => x.part === p.v)).map(p => (
+                        <button type="button" key={p.v} class="chip btn small" onClick={() => onOpen(all.find(x => x.part === p.v)!)}>{p.label}</button>
+                      ))}
+                    </span>
+                  </div>
                   {confirm === d.id ? (
                     <span class="lib-actions">
-                      <span class="fine">Delete with its practice history?</span>
-                      <button type="button" class="danger small" onClick={() => { setConfirm(null); onDelete(d); }}>Delete</button>
+                      <span class="fine">{all.length > 1 ? `Delete all ${all.length} parts with their practice history?` : 'Delete with its practice history?'}</span>
+                      <button type="button" class="danger small" onClick={() => { setConfirm(null); all.forEach(onDelete); }}>Delete</button>
                       <button type="button" class="ghost small" onClick={() => setConfirm(null)}>Keep</button>
                     </span>
                   ) : (
