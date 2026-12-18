@@ -198,7 +198,7 @@ function App({ boot }: { boot: Snap }) {
     const tr = view.tr, dur = tr.duration;
     const all = { from: 0, to: dur, label: 'Whole track' };
     if (s.custom) return s.custom;
-    if (s.whole) return all;
+    if (s.whole) return part !== 'rhythm' && L?.phrases.length ? { ...all, label: `Whole track · phrase ${Math.min(s.sel, L.phrases.length - 1) + 1}` } : all;
     if (part !== 'rhythm' && L) {
       const ph = L.phrases[Math.min(s.sel, L.phrases.length - 1)];
       if (!ph) return all;
@@ -435,6 +435,16 @@ function App({ boot }: { boot: Snap }) {
     startPlayback(r, effTp(t));
   };
 
+  // ---- whole-track play-along: the lesson follows the phrase being played ----
+  const followRef = useRef<(t: number | null) => void>(() => {});
+  followRef.current = t => {
+    if (t === null || !whole || part === 'rhythm' || !L || !L.phrases.length) return;
+    let i = 0;
+    for (let k = 0; k < L.phrases.length; k++) if (L.phrases[k].t0 - 0.6 <= t) i = k;
+    if (i !== selP) { setSel(i); setChunk(null); }
+  };
+  useEffect(() => { const f = (t: number | null) => followRef.current(t); posBus.subs.add(f); return () => { posBus.subs.delete(f); }; }, []);
+
   // ---- edits ----
   const editNotes = (fn: (n: Note[]) => Note[]) => updateDoc(d => ({ ...d, tr: { ...d.tr, notes: fn(d.tr.notes) } }), true);
   const setOv = (ov: Overrides) => updateDoc(d => ({ ...d, ov }), true);
@@ -527,7 +537,8 @@ function App({ boot }: { boot: Snap }) {
           <div class="learn">
             <div class="learn-main">
               <div id="phrases"><PhraseStrip L={L} sel={selP} onSel={pickPhrase} progress={open.doc.progress} prefix={prefix} /></div>
-              <PhraseDetail tr={view.tr} L={L} part={part} sel={selP} chunk={chunk} setChunk={c => { setChunk(c); setCustom(null); setWhole(false); }} mode={mode} setMode={setMode} onJump={pickPhrase} chordLesson={CL} />
+              <PhraseDetail tr={view.tr} L={L} part={part} sel={selP} chunk={chunk} setChunk={c => { setChunk(c); setCustom(null); setWhole(false); }} mode={mode} setMode={setMode} onJump={pickPhrase} chordLesson={CL}
+                practise={(c, speed) => { setChunk(c); loopTarget({ kind: 'region', r: regionOf({ sel: selP, chunk: c, barSel: null, custom: null, whole: false }) }, speed); }} />
             </div>
             <div class="learn-side">
               <LeadOverview L={L} part={part} tr={view.tr} sel={selP} onPick={pickPhrase} />
@@ -562,6 +573,9 @@ function App({ boot }: { boot: Snap }) {
         </div>
         <button type="button" class={`tog${tp.loop ? ' on' : ''}`} aria-pressed={tp.loop} onClick={() => setTp({ ...tp, loop: !tp.loop })}>Loop</button>
         <div class="tp-row2">
+        <Seg id="tp-what" label="What to play" small value={whole ? 'all' : 'sel'}
+          options={[{ v: 'sel', label: part === 'rhythm' ? 'Selection' : 'Phrase', hint: 'Loop what you are learning' }, { v: 'all', label: 'Whole track', hint: part === 'rhythm' ? 'Play along from start to end' : 'Play along from start to end; the lesson follows the solo' }]}
+          onChange={v => { touched.current = true; if (v === 'all') { setWhole(true); setCustom(null); setChunk(null); setTp(t => ({ ...t, loop: false })); } else { setWhole(false); setCustom(null); } }} />
         <div class="speed" role="group" aria-label="Speed">
           <button type="button" aria-label="Slower" onClick={() => setTp({ ...tp, speed: Math.max(0.4, Math.round((tp.speed - 0.05) * 100) / 100) })}>−</button>
           <output aria-live="polite">{Math.round(tp.speed * 100)}%</output>
@@ -573,7 +587,6 @@ function App({ boot }: { boot: Snap }) {
           <div class="tp-pop">
             <label class="check"><input type="checkbox" id="tp-count" checked={tp.countIn} onChange={e => setTp({ ...tp, countIn: (e.currentTarget as HTMLInputElement).checked })} /> Count in one bar</label>
             <label class="check"><input type="checkbox" id="tp-click" checked={tp.click} onChange={e => setTp({ ...tp, click: (e.currentTarget as HTMLInputElement).checked })} /> Metronome click</label>
-            <button type="button" class="secondary small" onClick={() => { setWhole(true); setCustom(null); }}>Play the whole track</button>
             <p class="fine">Keys: space plays or stops; left and right arrows step through {part === 'rhythm' ? 'bars' : 'phrases'}.</p>
           </div>
         </details>

@@ -301,8 +301,10 @@ input[type=range] { width: 100%; min-height: 44px; accent-color: var(--fill); }
 .tp-pop { position: absolute; bottom: 54px; right: 0; width: min(300px, calc(100vw - 24px)); background: var(--bg); border: 1px solid var(--line2); border-radius: 12px; box-shadow: 0 10px 30px rgba(0, 0, 0, .2); padding: 10px 14px; display: grid; gap: 4px; }
 @media (max-width: 620px) {
   .tp-info { flex: 1 1 0; }
-  .tp-row2 { display: flex; flex: 1 1 100%; justify-content: center; align-items: center; gap: 8px; }
-  .main { padding-bottom: 170px; }
+  .tp-row2 { display: flex; flex: 1 1 100%; flex-wrap: wrap; justify-content: center; align-items: center; gap: 6px 8px; }
+  .tp-row2 .seg { flex-wrap: nowrap; }
+  .tp-row2 .seg.small button { padding: 0 9px; }
+  .main { padding-bottom: 220px; }
   .song-in h1 { font-size: 32px; }
   .song-in .meta { margin-top: 2px; }
   .tabs { margin-top: 10px; }
@@ -350,3 +352,22 @@ input[type=range] { width: 100%; min-height: 44px; accent-color: var(--fill); }
 form.inline input { flex: 1 1 160px; }
 
 @media (prefers-reduced-motion: reduce) { * { scroll-behavior: auto !important; transition: none !important; animation: none !important; } }
+
+/* ---- guided phrase lesson: numbered steps, the next one open and marked ---- */
+.lstep-progress { margin: 10px 0 4px; font-size: 14px; color: var(--ink2); }
+.lsteps { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; }
+.lstep { border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
+.lstep.next { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.lstep > details > summary { list-style: none; display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; cursor: pointer; min-height: 44px; }
+.lstep > details > summary::-webkit-details-marker { display: none; }
+.lstep-n { flex: none; width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center; font: 600 15px/1 var(--title); background: var(--card2); color: var(--ink); }
+.lstep.next .lstep-n { background: var(--fill); color: #fff; }
+.lstep.done .lstep-n { background: var(--maple); color: var(--wood); }
+.lstep-t { display: flex; flex-direction: column; font: 600 18px/1.25 var(--title); }
+.lstep-goal { font: 400 14px/1.4 var(--body); color: var(--ink2); margin-top: 2px; }
+.lstep.done .lstep-t { color: var(--ink2); }
+.lstep-body { padding: 0 14px 14px 54px; }
+@media (max-width: 600px) { .lstep-body { padding-left: 14px; } }
+.lstep-body > p:first-child { margin-top: 0; }
+.lstep-acts { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+.lstep-done { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--line2); }

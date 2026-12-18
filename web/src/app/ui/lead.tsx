@@ -1,6 +1,7 @@
 // Lead and bass parts: the overview, the bass groove, phrase by phrase study (neck, tab, pitch
 // curve, chunks, theory, memory hooks, drills) and the note editor used in the Fix tab.
 
+import type { ComponentChildren } from 'preact';
 import { useMemo, useState } from 'preact/hooks';
 import type { Groove, Lesson, Note, Part, Phrase, Transcription, Tuning } from '../../engine/types.ts';
 import type { ChordLesson } from '../../engine/chordlesson.ts';
@@ -156,9 +157,10 @@ export function tabRows(ph: Phrase, part: Part): { label: string; cells: string[
   return rows;
 }
 
-export function PhraseDetail({ tr, L, part, sel, chunk, setChunk, mode, setMode, onJump, chordLesson }: {
+export function PhraseDetail({ tr, L, part, sel, chunk, setChunk, mode, setMode, onJump, chordLesson, practise }: {
   tr: Transcription; L: Lesson; part: Part; sel: number; chunk: number | null; setChunk: (c: number | null) => void;
   mode: LabelMode; setMode: (m: LabelMode) => void; onJump: (i: number) => void; chordLesson: ChordLesson | null;
+  practise: (chunk: number | null, speed: number) => void;
 }) {
   const ph = L.phrases[sel];
   const notes = useMemo(() => (ph ? phraseNotes(tr, ph) : []), [tr, ph]);
@@ -202,6 +204,93 @@ export function PhraseDetail({ tr, L, part, sel, chunk, setChunk, mode, setMode,
     ].join('\n');
   };
 
+  // the analysis' observations, sorted into the step where a learner needs each one
+  const bucket = (re: RegExp) => ph.insight.filter(x => re.test(x));
+  const hear = bucket(/^(Starts on|It ends on|The note that rings longest|Rhythm:|\d+% of the moves)/);
+  const where = bucket(/^(Position:|Lives in)/);
+  const why = ph.insight.filter(x => !hear.includes(x) && !where.includes(x));
+  const box = ph.position.box ? ` (${ph.position.box})` : '';
+  const techs = ph.techniques.filter(t => t.id !== 'pick' && TECHNIQUES[t.id]);
+  const techNames = techs.map(t => (t.count === 1 ? TECHNIQUES[t.id].label : TECHNIQUES[t.id].plural));
+  const ladder = [0.6, 0.75, 0.9, 1];
+  const steps: { id: string; title: string; goal: string; body: ComponentChildren }[] = [
+    {
+      id: 'listen', title: 'Listen until you can sing it', goal: 'Ear first: if you can hum it, your hands will find it faster.',
+      body: <>
+        <p>Play the phrase three times without touching your instrument. Then hum it along with the recording.{techNames.length ? ` Listen for the ${techNames.join(', ')}: each has its own sound before it has a fingering.` : ''}</p>
+        {hear.length > 0 && <><p class="fine">What to listen for:</p><Bullets items={hear} /></>}
+        <div class="lstep-acts"><button type="button" class="secondary small" onClick={() => practise(null, 1)}>Play it at full speed</button></div>
+      </>,
+    },
+    {
+      id: 'find', title: 'Find it on the neck', goal: 'Know where your hand sits before you play a note.',
+      body: <>
+        <p>{frets.length ? `Your hand stays around frets ${lo}–${hi}${box}.` : 'It uses open strings.'} The filled dots are the notes of the phrase; the outlined ones are the rest of the {ph.scale.name}, the "safe" notes around it. Play the scale shape once, slowly, saying the note names or the degrees out loud.</p>
+        <LiveNeck notes={notes} ph={ph} L={L} mode={mode} lo={winLo} hi={winHi} title={`Neck diagram for phrase ${sel + 1}`} />
+        <div class="neck-head">
+          <Seg id="labels" label="Labels on the neck" small value={mode} options={modes} onChange={setMode} />
+          <span class="fine">Filled: notes played · outlined: the rest of the scale · squares: {tn}</span>
+        </div>
+        {where.length > 0 && <Bullets items={where} />}
+      </>,
+    },
+    {
+      id: 'chunks', title: chunks.length ? 'Learn it in small pieces' : 'Learn it slowly', goal: 'Small pieces, slow and clean: speed comes later, by itself.',
+      body: <>
+        <p>{chunks.length
+          ? `The phrase splits into ${chunks.length} pieces. Loop one at 60% until you play it three times in a row without a slip, then the next. Finally join them.`
+          : 'Loop it at 60% until you play it three times in a row without a slip.'} Read the tab with the counting under it: say the counting while you play.</p>
+        {chunks.length > 0 && (
+          <div class="chunks">
+            <Seg id="chunks" label="Piece to show" small value={chunk ?? -1}
+              options={[{ v: -1, label: 'Whole' }, ...chunks.map((c, i) => ({ v: i, label: `${c.from + 1}–${c.to}` }))]}
+              onChange={v => setChunk(v === -1 ? null : v)} />
+            <button type="button" class="secondary small" onClick={() => practise(chunk, 0.6)}>Loop {chunk === null ? 'the phrase' : 'this piece'} at 60%</button>
+          </div>
+        )}
+        {chunks.length === 0 && <div class="lstep-acts"><button type="button" class="secondary small" onClick={() => practise(null, 0.6)}>Loop it at 60%</button></div>}
+        <LiveTab notes={notes} tuning={L.tuning} beats={L.grid.beats} bpb={L.grid.beatsPerBar || 4} downbeat={L.grid.downbeat}
+          sel={null} rows={tabRows(ph, part)} counts={ph.rhythm.filter(c => c.syllables.replace(/[·\s]/g, '')).map(c => ({ beat: c.beat, text: c.syllables }))}
+          title={`Tab for phrase ${sel + 1}`} />
+        {ph.roles?.some(r => r) && <p class="fine legend-line">Over: the note's interval above the chord underneath. <b class="ct">Chord tone</b> · <b class="appr">approach</b> · <b class="pass">passing</b> · <b class="col">colour</b></p>}
+        <details class="curve-box" open={showCurve} onToggle={e => setCurve((e.currentTarget as HTMLDetailsElement).open)}>
+          <summary>Pitch shape: how far each bend goes, and how wide the vibrato is</summary>
+          {showCurve && <LiveCurve notes={notes} scale={scalePcs} nameOf={p => spell(p, L.key.tonic, L.key.quality)} title={`Pitch over time for phrase ${sel + 1}`} />}
+        </details>
+        {techs.length > 0 && <><p class="fine">How to play the techniques in it:</p><Bullets items={techs.map(t => `${TECHNIQUES[t.id].label[0].toUpperCase()}${TECHNIQUES[t.id].label.slice(1)}: ${TECHNIQUES[t.id].how}`)} /></>}
+        {ph.drills.length > 0 && <><p class="fine">Drills for the hard parts:</p><Bullets items={ph.drills} /></>}
+      </>,
+    },
+    {
+      id: 'why', title: 'Understand why it works', goal: 'Knowing the reason turns a lick you copied into a choice you can make.',
+      body: <>
+        <Bullets items={why.length ? why : ph.insight} max={5} />
+        {chordLesson && chordLesson.clarity >= 0.5 && <HarmonyLine ph={ph} chordLesson={chordLesson} />}
+        {ph.echoes.length > 0 && (
+          <p class="fine">You have met this material before: phrase{ph.echoes.length > 1 ? 's' : ''} {ph.echoes.map((e, k) => <span key={e}>{k ? ', ' : ''}<button type="button" class="link" onClick={() => onJump(e)}>{e + 1}</button></span>)}. Compare them.</p>
+        )}
+      </>,
+    },
+    {
+      id: 'remember', title: 'Fix it in memory', goal: 'Give it a name and a story, so it comes back tomorrow.',
+      body: <>
+        <p>Say these out loud once while you play. Then play the phrase from memory, without looking at the tab.</p>
+        <Mnemonics items={ph.mnemonics} />
+      </>,
+    },
+    {
+      id: 'speed', title: 'Bring it up to speed', goal: 'Climb one step only after three clean plays in a row.',
+      body: <>
+        <p>Use the ladder. If you slip twice, step back down: the slow version is what your hands are memorising.</p>
+        <div class="lstep-acts ladder">{ladder.map(v => <button type="button" key={v} class="secondary small" onClick={() => practise(null, v)}>{Math.round(v * 100)}%</button>)}</div>
+        <p class="fine">Then play it with the whole song: choose <b>Whole track</b> at the bottom, and the lesson will follow the solo as it plays.</p>
+      </>,
+    },
+    ...(ph.variations.length ? [{ id: 'own', title: 'Make it yours', goal: 'Change one thing at a time; keep what sounds like you.', body: <Bullets items={ph.variations} /> }] : []),
+  ];
+  const [done, toggle] = useSteps(ph.id);
+  const next = steps.find(x => !done.has(x.id))?.id;
+
   return (
     <section class="card phrase" aria-label={`Phrase ${sel + 1}`}>
       <header class="ph-head">
@@ -217,49 +306,42 @@ export function PhraseDetail({ tr, L, part, sel, chunk, setChunk, mode, setMode,
           <span>{ph.scale.name}</span>
         </div>
       </header>
-      <LiveNeck notes={notes} ph={ph} L={L} mode={mode} lo={winLo} hi={winHi} title={`Neck diagram for phrase ${sel + 1}`} />
-      <div class="neck-head">
-        <Seg id="labels" label="Labels on the neck" small value={mode} options={modes} onChange={setMode} />
-        <span class="fine">Filled: notes played · outlined: the rest of the scale · squares: {tn}</span>
-      </div>
-      {chunks.length > 0 && (
-        <div class="chunks">
-          <span class="fine">Learn it in chunks, then join them:</span>
-          <Seg id="chunks" label="Chunk to loop" small value={chunk ?? -1}
-            options={[{ v: -1, label: 'Whole' }, ...chunks.map((c, i) => ({ v: i, label: `${c.from + 1}–${c.to}` }))]}
-            onChange={v => setChunk(v === -1 ? null : v)} />
-        </div>
-      )}
-      <LiveTab notes={notes} tuning={L.tuning} beats={L.grid.beats} bpb={L.grid.beatsPerBar || 4} downbeat={L.grid.downbeat}
-        sel={null} rows={tabRows(ph, part)} counts={ph.rhythm.filter(c => c.syllables.replace(/[·\s]/g, '')).map(c => ({ beat: c.beat, text: c.syllables }))}
-        title={`Tab for phrase ${sel + 1}`} />
-      {ph.roles?.some(r => r) && <p class="fine legend-line">Over: the note's interval above the chord underneath. <b class="ct">Chord tone</b> · <b class="appr">approach</b> · <b class="pass">passing</b> · <b class="col">colour</b></p>}
-      <details class="curve-box" open={showCurve} onToggle={e => setCurve((e.currentTarget as HTMLDetailsElement).open)}>
-        <summary>Pitch shape (bends, slides and vibrato as heard)</summary>
-        {showCurve && <LiveCurve notes={notes} scale={scalePcs} nameOf={p => spell(p, L.key.tonic, L.key.quality)} title={`Pitch over time for phrase ${sel + 1}`} />}
-      </details>
-      <div class="grid3">
-        <section>
-          <h3>Why it works</h3>
-          <Bullets items={ph.insight} max={5} />
-          {ph.echoes.length > 0 && (
-            <p class="fine">Shares material with phrase{ph.echoes.length > 1 ? 's' : ''} {ph.echoes.map((e, k) => <span key={e}>{k ? ', ' : ''}<button type="button" class="link" onClick={() => onJump(e)}>{e + 1}</button></span>)}.</p>
-          )}
-        </section>
-        <section>
-          <h3>Remember it</h3>
-          <Mnemonics items={ph.mnemonics} />
-        </section>
-        <section>
-          <h3>Drills</h3>
-          <Bullets items={ph.drills} />
-          {ph.variations.length > 0 && <><h3>Make it yours</h3><Bullets items={ph.variations} /></>}
-        </section>
-      </div>
-      {chordLesson && chordLesson.clarity >= 0.5 && <HarmonyLine ph={ph} chordLesson={chordLesson} />}
+      <p class="lstep-progress" aria-live="polite">{done.size >= steps.length ? 'All steps done. Rate it in Practice so it comes back at the right time.' : `Step ${steps.findIndex(x => x.id === next) + 1} of ${steps.length} · ${done.size} done`}</p>
+      <ol class="lsteps">
+        {steps.map((st, i) => (
+          <li key={st.id} class={`lstep${done.has(st.id) ? ' done' : ''}${st.id === next ? ' next' : ''}`}>
+            <details open={st.id === next || (i < 3 && !done.has(st.id))}>
+              <summary>
+                <span class="lstep-n" aria-hidden="true">{done.has(st.id) ? '✓' : i + 1}</span>
+                <span class="lstep-t">{st.title}<span class="lstep-goal">{st.goal}</span></span>
+              </summary>
+              <div class="lstep-body">
+                {st.body}
+                <label class="check step-done"><input type="checkbox" checked={done.has(st.id)} onChange={() => toggle(st.id)} /> I can do this</label>
+              </div>
+            </details>
+          </li>
+        ))}
+      </ol>
       <AskClaude prompt={prompt} label="Explain this phrase another way" />
     </section>
   );
+}
+
+/** Which steps of a phrase the learner has ticked, kept in this browser. */
+function useSteps(phraseId: string): [Set<string>, (id: string) => void] {
+  const key = 'woodshed-steps';
+  const read = (): Record<string, string[]> => { try { return JSON.parse(localStorage.getItem(key) ?? '{}') ?? {}; } catch { return {}; } };
+  const [all, setAll] = useState<Record<string, string[]>>(read);
+  const done = new Set(Array.isArray(all[phraseId]) ? all[phraseId].filter(x => typeof x === 'string') : []);
+  const toggle = (id: string) => {
+    const cur = new Set(done);
+    if (cur.has(id)) cur.delete(id); else cur.add(id);
+    const next = { ...all, [phraseId]: [...cur] };
+    setAll(next);
+    try { localStorage.setItem(key, JSON.stringify(next)); } catch { /* storage full or blocked: keep it for this session */ }
+  };
+  return [done, toggle];
 }
 
 function HarmonyLine({ ph, chordLesson }: { ph: Phrase; chordLesson: ChordLesson }) {
