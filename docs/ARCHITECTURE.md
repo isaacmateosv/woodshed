@@ -66,29 +66,51 @@ Sorts are stable. Map iteration follows insertion order. Where the prototype com
 
 ## Stem separation
 
-- **Models.** Woodshed uses KUIELab's MDX-Net "A" models as ONNX files, one per target:
-  - `bass`;
-  - `other`, which holds guitars and keys.
+Two separators, chosen with `--engine` (default `auto`):
 
-  Each model is a 29.7 MB file. It takes a `[1, 4, 2048, 512]` spectrogram chunk (left and right channels, real and imaginary parts) and returns the same shape.
-- **Inference** runs in [tract](https://github.com/sonos/tract), a pure-Rust inference engine, so there is no native runtime to ship or trust.
-- **Signal path:**
-  1. Short-time Fourier transform (STFT) in torch style, with a periodic Hann window and centre reflection padding. `n_fft` is 16384 for bass and 8192 for other, with a hop of 1024.
-  2. Keep the first 2048 frequency bins and run the model on each chunk.
-  3. Zero-pad the bins back, apply the inverse STFT, and overlap-trim the chunks.
-- **Uses of the stems:**
-  - the separated stem goes to the analyser;
-  - the mix minus that stem becomes the backing track for play-along.
-- **Download policy.** Models are fetched only after the user agrees. Each fetch:
-  - uses HTTPS to a URL compiled into the app;
-  - is checked against a pinned SHA-256 and a size cap;
-  - is written to a temporary file and renamed into the cache directory.
+| | HTDemucs (default) | MDX-Net (fallback) |
+|---|---|---|
+| Model | Hybrid Transformer Demucs, Meta AI, MIT licence | KUIELab MDX-Net "A", one model per stem |
+| Stems | drums, bass, other (guitars and keys), vocals, in one pass | bass, or other |
+| Size | 174 MB model + onnxruntime library (25–45 MB) | 29.7 MB per stem |
+| Runtime | onnxruntime 1.31.1, Microsoft's release build, loaded at run time | tract, pure Rust |
+| Speed (4 cores) | about half the track's length | about the track's length |
+| Platforms | Linux x64/arm64, macOS arm64, Windows x64/arm64 | everywhere |
 
-  `woodshed models install --from FILE` installs a copy you already have, under the same checks.
+**Why two.** The user asked for separation that holds up in heavy mixes. On a dense test mix with known stems (distorted guitar, keys, drums and bass at once), signal-to-distortion ratio in dB:
 
-Chunks run on up to four worker threads. `tests/models.rs` (run it with the model files present) checks two things:
-- tract's output against onnxruntime's on the same input: 117 dB SNR;
-- separation of a synthetic mix where the true stems are known: bass SDR goes from 1.4 dB to 9.3 dB.
+| | bass | other (guitars, keys) |
+|---|---|---|
+| the mix itself | −3.7 | 2.1 |
+| MDX-Net A | 8.6 | 3.2 |
+| HTDemucs | **11.9** | **14.9** |
+
+MDX-Net hardly separates guitars from keys and drums in a dense mix; HTDemucs does. MDX-Net stays as the fallback where onnxruntime has no build (Intel Macs) and for people who want no native library at all.
+
+**HTDemucs signal path** (`src/demucs.rs`, a port of `demucs.htdemucs` and `demucs.apply`):
+
+1. Normalise the track by the mean and standard deviation of its mono mix.
+2. Cut it into 7.8 s segments every 5.85 s (overlap 0.25). A short last segment is centred and filled with real neighbouring audio where there is some.
+3. Per segment: reflect padding, then a normalised torch-style STFT (n_fft 4096, hop 1024, periodic Hann), without the Nyquist bin and two edge frames, as `[L re, L im, R re, R im] × 2048 × 336`.
+4. The network core (ONNX, in onnxruntime) returns each source's complex spectrogram and waveform; the spectrogram goes through the inverse STFT and the two are summed.
+5. Blend the segments with triangular weights and undo the normalisation.
+
+The ONNX file is the network core only: both U-Nets and the cross-domain transformer. It is exported from Meta's official checkpoint by `tools/models/export_htdemucs.py`, run by the `models` workflow, which attests the build's provenance and attaches the file to a release. The export is reproducible: a local run gives a file with the same SHA-256 as the release.
+
+**Checks:**
+- `tests/models.rs` (run with the files present): the Rust pipeline against PyTorch's own `apply_model` on the same mix, 78–85 dB SNR on every stem; tract against onnxruntime for MDX-Net, 117 dB.
+- The export script checks its core against the full PyTorch model (identical) and onnxruntime against PyTorch (75–97 dB).
+
+**Download policy.** Nothing is fetched until the user agrees, and the prompt names each file, its size, its source and its licence. Each fetch:
+- uses HTTPS to a URL compiled into the app;
+- is capped at its pinned size and checked against its pinned SHA-256;
+- is written to a temporary file and renamed into the models folder.
+
+onnxruntime comes as Microsoft's release archive. The archive is pinned; only the library is unpacked from it, and the library is pinned too. Its hash is checked again right before it is loaded. `woodshed models install htdemucs --from FILE --runtime-from ARCHIVE` installs copies you already have, under the same checks.
+
+**Uses of the stems:**
+- the separated stem goes to the analyser;
+- the mix minus that stem becomes the backing track for play-along.
 
 ## Scoring
 

@@ -19,7 +19,7 @@ Everything runs on your own machine. There is no account, no upload and no telem
 | Step | What you get |
 |---|---|
 | **Choose a track and a part** | Lead, rhythm or bass, and the section you care about. |
-| **Separate** (optional) | On-device stem separation pulls the bass, or the guitars and keys, out of the mix before analysis. It also gives you a backing track *without* your part to play over. |
+| **Separate** (optional) | On-device stem separation pulls the bass, the guitars and keys, the drums or the vocals out of the mix before analysis, even from a dense mix. It also gives you a backing track *without* your part to play over. |
 | **Analyse** | <ul><li>Lead and bass: notes with string and fret, plus bends, slides, hammer-ons, pull-offs, taps and vibrato.</li><li>Rhythm: chords, chord changes and the strum pattern.</li><li>All parts: tempo and the beat grid.</li></ul> |
 | **Learn** | <ul><li>Which key it is in, and why.</li><li>The scale and fretboard box each phrase sits in, and the chord tones it aims for.</li><li>Interval songs and phrase shapes.</li><li>Notes on each technique, and mnemonics.</li></ul> |
 | **Practise** | Loop any phrase at any speed. Spaced repetition brings back the phrases you find hard. |
@@ -37,7 +37,7 @@ This repository is the native Rust rewrite of a working web prototype, which liv
 | Play-along scoring | **Done** for recorded takes: notes aligned by dynamic programming, verdict per note, timing in ms, latency compensation, one tip. Live scoring comes with the desktop app. |
 | Command-line tool (`woodshed`) | **Done**: `analyse`, `lesson`, `score`, `example` |
 | Audio decoding (WAV, FLAC, MP3, AAC/M4A, ALAC, Ogg) | **Done**, with size and duration caps |
-| On-device stem separation (`woodshed-stems`) | **Done**: the bass stem and the "other" stem (guitars and keys), plus a backing track with that stem taken out. Inference runs in pure Rust and matches onnxruntime to 117 dB. Takes about half the track's length on 4 cores. |
+| On-device stem separation (`woodshed-stems`) | **Done**: Hybrid Transformer Demucs gives drums, bass, guitars and keys, and vocals in one pass, plus a backing track without your part. On a dense test mix it scores 11.9 dB (bass) and 14.9 dB (guitars and keys), against 8.6 and 3.2 for the MDX-Net fallback. Matches PyTorch's own output to about 80 dB, in about half the track's length on 4 cores. |
 | Desktop app with live play-along | In progress |
 
 ## Try it
@@ -58,9 +58,11 @@ woodshed score  demo/example-lead.woodshed.json demo/example-lead-take.wav --not
 woodshed analyse song.mp3 --part bass --start 30 --end 60
 woodshed score song.woodshed.json my-take.wav --at 30 --latency 12
 
-# Stem separation on this device (the model is downloaded once, after you agree)
+# Stem separation on this device (downloaded once, after you agree)
+woodshed models install htdemucs                       # 174 MB model + the onnxruntime library
 woodshed analyse song.mp3 --part bass --separate       # analyse the bass stem, not the mix
 woodshed separate song.mp3 --stem other                # song.other.wav + song.no-other.wav
+woodshed separate song.mp3 --stem bass --engine mdx    # the small pure-Rust fallback
 woodshed models                                        # see what is installed
 ```
 
@@ -74,7 +76,7 @@ flowchart LR
     cli["woodshed-cli<br/><i>analyse · separate · score</i>"]
     core["woodshed-core<br/><i>analysis · lessons · scoring</i><br/>pure and deterministic"]
     audio["woodshed-audio<br/><i>decode · resample · time-stretch · devices</i>"]
-    stems["woodshed-stems<br/><i>MDX-Net separation (tract)</i>"]
+    stems["woodshed-stems<br/><i>HTDemucs (onnxruntime) · MDX-Net (tract)</i>"]
     app --> core & audio & stems
     cli --> core & audio & stems
 ```
@@ -93,7 +95,7 @@ Design rules:
 
   So the golden tests can demand identical output. A regression shows up as a named difference, not as drift.
 - **No unsafe code of our own.** `unsafe_code = "forbid"` applies across the whole workspace.
-- **Models are data, never code.** Separation models are downloaded only after you agree. Each file is checked against a SHA-256 hash pinned in the source and has a size cap. The models run in a pure-Rust inference engine.
+- **Models are data, never code.** Separation models are downloaded only after you agree. Each file is checked against a SHA-256 hash pinned in the source and has a size cap. The HTDemucs model is built from Meta's checkpoint by a public workflow with signed provenance, and the build is reproducible. Its runtime, onnxruntime, is Microsoft's release build, pinned the same way and re-checked before it is loaded.
 
 Details are in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). The threat model is in [`SECURITY.md`](SECURITY.md).
 
@@ -122,7 +124,7 @@ The golden files in `testdata/` come from the prototype: run `node tools/golden.
 
 Woodshed is a study tool for music you have the right to use. Its analysis, stems and backing tracks stay on your machine, and the app never shares them. Do not commit copyrighted recordings to this repository: `.gitignore` already keeps local audio and models out.
 
-The separation models are third-party (KUIELab's MDX-Net, as distributed by the Ultimate Vocal Remover project). They are not part of this repository. Check their licence before any commercial use.
+The separation models are third-party and are not part of this repository's source. HTDemucs is Meta AI's work under the MIT licence; this repository's releases carry an ONNX export of it. onnxruntime is Microsoft's, under the MIT licence. The MDX-Net fallback is KUIELab's, as distributed by the Ultimate Vocal Remover project; check its licence before any commercial use.
 
 ## Licence
 

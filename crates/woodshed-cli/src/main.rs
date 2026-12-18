@@ -20,7 +20,7 @@ use woodshed_core::synth::{RenderOptions, render_notes};
 use woodshed_core::theory::tonic_name;
 use woodshed_core::transcribe::{ANALYSIS_SR, TranscribeInput, transcribe};
 use woodshed_core::types::{Articulation, ChannelMode, Instrument, Note, Overrides, Part, Settings, Transcription};
-use woodshed_stems::{MODEL_SR, ModelStore, Separator, Stem};
+use woodshed_stems::{HTDEMUCS, HTDEMUCS_NOTE, MODEL_SR, ModelStore, Separator, Stem, runtime_for_host};
 
 /// Prints a line; a closed pipe (`woodshed lesson x | head`) ends the program quietly.
 macro_rules! out {
@@ -68,20 +68,53 @@ enum ChannelArg {
     Side,
 }
 
-#[derive(Clone, Copy, ValueEnum)]
+#[derive(Clone, Copy, PartialEq, ValueEnum)]
 enum StemArg {
     Bass,
     /// guitars and keys
     Other,
+    Drums,
+    Vocals,
 }
 
-impl From<StemArg> for Stem {
-    fn from(s: StemArg) -> Stem {
-        match s {
-            StemArg::Bass => Stem::Bass,
-            StemArg::Other => Stem::Other,
+impl StemArg {
+    fn name(self) -> &'static str {
+        match self {
+            StemArg::Bass => "bass",
+            StemArg::Other => "other",
+            StemArg::Drums => "drums",
+            StemArg::Vocals => "vocals",
         }
     }
+    /// The MDX-Net model for this stem, if there is one.
+    fn mdx(self) -> Option<Stem> {
+        match self {
+            StemArg::Bass => Some(Stem::Bass),
+            StemArg::Other => Some(Stem::Other),
+            _ => None,
+        }
+    }
+}
+
+/// Which separator to run.
+#[derive(Clone, Copy, PartialEq, ValueEnum)]
+enum EngineArg {
+    /// HTDemucs where this platform has onnxruntime, MDX-Net otherwise
+    Auto,
+    /// Hybrid Transformer Demucs: four stems, strongest in dense mixes (174 MB + the onnxruntime library)
+    Htdemucs,
+    /// MDX-Net: one stem per model (30 MB each), pure Rust, runs everywhere
+    Mdx,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum ModelArg {
+    /// Hybrid Transformer Demucs and the onnxruntime library it runs on
+    Htdemucs,
+    /// the MDX-Net bass model
+    Bass,
+    /// the MDX-Net guitars-and-keys model
+    Other,
 }
 
 #[derive(Subcommand)]
@@ -89,9 +122,13 @@ enum ModelsCmd {
     /// Download a model (asks first) or copy one you already have with --from
     Install {
         #[arg(value_enum)]
-        stem: StemArg,
+        model: ModelArg,
+        /// a copy you already have (for htdemucs: the .onnx file)
         #[arg(long)]
         from: Option<PathBuf>,
+        /// for htdemucs: Microsoft's onnxruntime release archive (or its library) you already have
+        #[arg(long)]
+        runtime_from: Option<PathBuf>,
         /// agree to the download without being asked
         #[arg(long)]
         yes: bool,
@@ -119,6 +156,9 @@ enum Cmd {
         /// separate the part's stem on this device first (bass stem for bass, "other" for guitars)
         #[arg(long)]
         separate: bool,
+        /// separator for --separate
+        #[arg(long, value_enum, default_value = "auto")]
+        engine: EngineArg,
         /// where to save the song (default: next to the audio, as NAME.woodshed.json)
         #[arg(short, long)]
         out: Option<PathBuf>,
@@ -128,10 +168,12 @@ enum Cmd {
         audio: PathBuf,
         #[arg(long, value_enum)]
         stem: StemArg,
+        #[arg(long, value_enum, default_value = "auto")]
+        engine: EngineArg,
         /// output folder (default: next to the audio)
         #[arg(short, long)]
         out: Option<PathBuf>,
-        /// run each chunk twice for a cleaner result (twice as slow)
+        /// MDX-Net only: run each chunk twice for a cleaner result (twice as slow)
         #[arg(long)]
         denoise: bool,
     },
@@ -190,7 +232,7 @@ fn main() {
 
 fn run(cli: Cli) -> Result<()> {
     match cli.cmd {
-        Cmd::Analyse { audio, part, channel, tuning, start, end, separate, out } => {
+        Cmd::Analyse { audio, part, channel, tuning, start, end, separate, engine, out } => {
             let part: Part = part.into();
             let mut settings = Settings::for_part(part);
             settings.channel = match channel {
@@ -210,8 +252,8 @@ fn run(cli: Cli) -> Result<()> {
             eprintln!("Decoding {}…", audio.display());
             let mut a = decode_file(&audio, Limits::default())?;
             if separate {
-                let stem = if part == Part::Bass { Stem::Bass } else { Stem::Other };
-                let [l, r] = run_separation(&a, stem, false)?;
+                let stem = if part == Part::Bass { StemArg::Bass } else { StemArg::Other };
+                let [l, r] = run_separation(&a, stem, engine, false)?;
                 a = woodshed_audio::Audio { sr: MODEL_SR, channels: vec![l, r], truncated: a.truncated };
             }
             if a.truncated {
@@ -241,10 +283,9 @@ fn run(cli: Cli) -> Result<()> {
             print_lesson(&mut tr, false)?;
             eprintln!("\nSaved the song to {}. Score a take with:\n  woodshed score {} your-take.wav", path.display(), path.display());
         }
-        Cmd::Separate { audio, stem, out, denoise } => {
-            let stem: Stem = stem.into();
+        Cmd::Separate { audio, stem, engine, out, denoise } => {
             let a = decode_file(&audio, Limits::default())?;
-            let [l, r] = run_separation(&a, stem, denoise)?;
+            let [l, r] = run_separation(&a, stem, engine, denoise)?;
             let (ml, mr) = stereo_at_model_rate(&a);
             let dir = out.unwrap_or_else(|| audio.parent().map(Path::to_path_buf).unwrap_or_default());
             std::fs::create_dir_all(&dir).with_context(|| format!("cannot create {}", dir.display()))?;
@@ -266,32 +307,57 @@ fn run(cli: Cli) -> Result<()> {
             match action {
                 None => {
                     out!("Models folder: {}", store.dir().display());
-                    for m in woodshed_stems::MODELS.iter() {
-                        let state = if store.has(m) { "installed" } else { "not installed" };
-                        out!("  {:<6} {:<22} {:>5.1} MB  {state}", m.stem.name(), m.file, m.bytes as f64 / 1e6);
-                    }
-                    out!("\nInstall with: woodshed models install bass   (or: other)");
-                }
-                Some(ModelsCmd::Install { stem, from, yes }) => {
-                    let spec = woodshed_stems::spec(stem.into());
-                    let path = match from {
-                        Some(f) => store.import(spec, &f)?,
-                        None => {
-                            if !yes && !confirm_download(spec)? {
-                                bail!("nothing downloaded");
-                            }
-                            let mut last = 0;
-                            store.download(spec, &mut |got, total| {
-                                let pct = got * 100 / total.max(1);
-                                if pct >= last + 10 {
-                                    eprintln!("  {pct}%");
-                                    last = pct;
-                                }
-                            })?
+                    let state = |ok: bool| if ok { "installed" } else { "not installed" };
+                    match runtime_for_host() {
+                        Some(rt) => {
+                            let ok = store.has(&HTDEMUCS) && store.has_runtime(rt);
+                            out!(
+                                "  htdemucs  {:<22} {:>5.1} MB  {}  (default: drums, bass, other, vocals)",
+                                HTDEMUCS.file,
+                                (HTDEMUCS.bytes + rt.lib.bytes) as f64 / 1e6,
+                                state(ok)
+                            );
                         }
-                    };
-                    out!("Installed and verified: {}", path.display());
+                        None => out!("  htdemucs  not available on this platform (no onnxruntime build); MDX-Net is used"),
+                    }
+                    for m in woodshed_stems::MODELS.iter() {
+                        out!(
+                            "  {:<9} {:<22} {:>5.1} MB  {}  (MDX-Net, fallback)",
+                            m.stem.name(),
+                            m.file,
+                            m.bytes as f64 / 1e6,
+                            state(store.has(m))
+                        );
+                    }
+                    out!("\nInstall with: woodshed models install htdemucs   (or: bass, other)");
                 }
+                Some(ModelsCmd::Install { model, from, runtime_from, yes }) => match model {
+                    ModelArg::Htdemucs => {
+                        let rt = runtime_for_host()
+                            .context("HTDemucs needs onnxruntime, which has no build for this platform; use the MDX-Net models")?;
+                        if let Some(f) = &runtime_from {
+                            out!("Installed and verified: {}", store.import_runtime(rt, f)?.display());
+                        }
+                        if let Some(f) = &from {
+                            out!("Installed and verified: {}", store.import(&HTDEMUCS, f)?.display());
+                        }
+                        install_htdemucs(&store, rt, yes)?;
+                        out!("HTDemucs is ready.");
+                    }
+                    ModelArg::Bass | ModelArg::Other => {
+                        let spec = woodshed_stems::spec(if matches!(model, ModelArg::Bass) { Stem::Bass } else { Stem::Other });
+                        let path = match from {
+                            Some(f) => store.import(spec, &f)?,
+                            None => {
+                                if !yes && !confirm(&[(spec.file, spec.bytes, spec.url, spec.licence_note)])? {
+                                    bail!("nothing downloaded");
+                                }
+                                store.download(spec, &mut progress_printer())?
+                            }
+                        };
+                        out!("Installed and verified: {}", path.display());
+                    }
+                },
             }
         }
         Cmd::Lesson { song, json } => {
@@ -352,18 +418,64 @@ fn model_store() -> Result<ModelStore> {
     Ok(ModelStore::new(dirs.data_dir().join("models")))
 }
 
-fn confirm_download(spec: &woodshed_stems::ModelSpec) -> Result<bool> {
+/// Asks before downloading: what, how big, from where, and whose work it is.
+fn confirm(items: &[(&str, u64, &str, &str)]) -> Result<bool> {
     use std::io::Write;
-    eprintln!("Woodshed needs the {} separation model to do this.", spec.stem.name());
-    eprintln!("  file:    {} ({:.1} MB)", spec.file, spec.bytes as f64 / 1e6);
-    eprintln!("  from:    {}", spec.url);
-    eprintln!("  model:   {}", spec.licence_note);
-    eprintln!("It is checked against a pinned SHA-256 before use. Nothing else is sent or received.");
-    eprint!("Download it now? [y/N] ");
+    eprintln!("Woodshed needs to download:");
+    for (file, bytes, url, note) in items {
+        eprintln!("  {file} ({:.1} MB)\n    from  {url}\n    what  {note}", *bytes as f64 / 1e6);
+    }
+    eprintln!("Each file is checked against a pinned SHA-256 before use. Nothing else is sent or received.");
+    eprint!("Download now? [y/N] ");
     std::io::stderr().flush().ok();
     let mut answer = String::new();
     std::io::stdin().read_line(&mut answer)?;
     Ok(matches!(answer.trim(), "y" | "Y" | "yes" | "Yes"))
+}
+
+fn progress_printer() -> impl FnMut(u64, u64) {
+    let mut last = 0;
+    move |got, total| {
+        let pct = got * 100 / total.max(1);
+        if pct >= last + 10 {
+            eprintln!("  {pct}%");
+            last = pct;
+        }
+    }
+}
+
+/// Downloads whatever HTDemucs still lacks (after asking), then checks both files.
+fn install_htdemucs(store: &ModelStore, rt: &woodshed_stems::RuntimeSpec, yes: bool) -> Result<()> {
+    let need_rt = !store.has_runtime(rt);
+    let need_model = !store.has(&HTDEMUCS);
+    let mut items = Vec::new();
+    if need_rt {
+        items.push((
+            rt.archive.file,
+            rt.archive.bytes,
+            rt.archive.url,
+            "onnxruntime, Microsoft's inference engine (MIT licence); only its library is kept",
+        ));
+    }
+    if need_model {
+        items.push((HTDEMUCS.file, HTDEMUCS.bytes, HTDEMUCS.url, HTDEMUCS_NOTE));
+    }
+    if !items.is_empty() {
+        if !yes && !confirm(&items)? {
+            bail!("nothing downloaded; `woodshed separate --engine mdx` works without these files");
+        }
+        if need_rt {
+            eprintln!("Downloading onnxruntime…");
+            store.download_runtime(rt, &mut progress_printer())?;
+        }
+        if need_model {
+            eprintln!("Downloading HTDemucs…");
+            store.download(&HTDEMUCS, &mut progress_printer())?;
+        }
+    }
+    store.verified_runtime(rt)?;
+    store.load(&HTDEMUCS)?;
+    Ok(())
 }
 
 fn stereo_at_model_rate(a: &woodshed_audio::Audio) -> (Vec<f32>, Vec<f32>) {
@@ -373,24 +485,47 @@ fn stereo_at_model_rate(a: &woodshed_audio::Audio) -> (Vec<f32>, Vec<f32>) {
     (rs(l), rs(r))
 }
 
-/// Loads (installing with consent if needed) the stem's model and separates the track.
-fn run_separation(a: &woodshed_audio::Audio, stem: Stem, denoise: bool) -> Result<[Vec<f32>; 2]> {
+/// Separates one stem from the track, installing the separator first (after asking) if needed.
+fn run_separation(a: &woodshed_audio::Audio, stem: StemArg, engine: EngineArg, denoise: bool) -> Result<[Vec<f32>; 2]> {
     let store = model_store()?;
-    let spec = woodshed_stems::spec(stem);
-    if !store.has(spec) {
-        if !confirm_download(spec)? {
-            bail!("the {} model is needed; install it with `woodshed models install {}`", stem.name(), stem.name());
-        }
-        store.download(spec, &mut |_, _| {})?;
-    }
-    eprintln!("Loading the {} model…", stem.name());
-    let sep = Separator::new(spec, &store.load(spec)?)?;
+    let rt = runtime_for_host();
+    let use_ht = match engine {
+        EngineArg::Htdemucs => true,
+        EngineArg::Mdx => false,
+        EngineArg::Auto => rt.is_some(),
+    };
     let (l, r) = stereo_at_model_rate(a);
-    eprintln!(
-        "Separating the {} ({:.0} s of audio; roughly as long as the track on 4 cores)…",
-        stem.name(),
-        l.len() as f64 / MODEL_SR as f64
-    );
+    let secs = l.len() as f64 / MODEL_SR as f64;
+    if use_ht {
+        let rt = rt.context("HTDemucs needs onnxruntime, which has no build for this platform; use --engine mdx")?;
+        install_htdemucs(&store, rt, false)?;
+        eprintln!("Loading HTDemucs…");
+        let lib = store.verified_runtime(rt)?;
+        let model = store.load(&HTDEMUCS)?;
+        let mut core = woodshed_stems::demucs::OrtCore::new(&lib, &model, 0)?;
+        drop(model);
+        eprintln!("Separating {secs:.0} s of audio (about half as long as the track on 4 cores)…");
+        let mut last = usize::MAX;
+        let mut stems = woodshed_stems::demucs::separate(&mut core, &l, &r, &mut |k, of| {
+            if k != last {
+                eprintln!("  {k}/{of}");
+                last = k;
+            }
+        })?;
+        let i = woodshed_stems::demucs::source_index(stem.name()).expect("every stem is a source");
+        return Ok(std::mem::take(&mut stems[i]));
+    }
+    let mdx = stem.mdx().with_context(|| format!("MDX-Net has no {} model; use --engine htdemucs", stem.name()))?;
+    let spec = woodshed_stems::spec(mdx);
+    if !store.has(spec) {
+        if !confirm(&[(spec.file, spec.bytes, spec.url, spec.licence_note)])? {
+            bail!("the {} model is needed; install it with `woodshed models install {}`", mdx.name(), mdx.name());
+        }
+        store.download(spec, &mut progress_printer())?;
+    }
+    eprintln!("Loading the {} model…", mdx.name());
+    let sep = Separator::new(spec, &store.load(spec)?)?;
+    eprintln!("Separating the {} ({secs:.0} s of audio; roughly as long as the track on 4 cores)…", mdx.name());
     let mut last = usize::MAX;
     let out = sep.separate(&l, &r, denoise, &mut |k, of| {
         if k != last {

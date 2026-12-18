@@ -90,3 +90,39 @@ fn separates_the_example_bass() {
     eprintln!("bass SDR: mix {before:.1} dB -> stem {after:.1} dB; backing SDR {:.1} dB", sdr(&rest, &backing));
     assert!(after > before + 3.0, "separation did not help: {before:.1} -> {after:.1} dB");
 }
+
+/// HTDemucs in Rust + onnxruntime against PyTorch's own `demucs.apply.apply_model` (shifts=0,
+/// overlap 0.25). `WOODSHED_HT_REF` holds mix.wav and the reference stems as SOURCE.npy
+/// ([2, n] float32), made with PyTorch from the official checkpoint.
+#[test]
+fn htdemucs_matches_pytorch() {
+    let (Some(store), Some(refdir)) = (store(), std::env::var_os("WOODSHED_HT_REF")) else {
+        eprintln!("skipped: set WOODSHED_MODELS (with htdemucs installed) and WOODSHED_HT_REF");
+        return;
+    };
+    let refdir = PathBuf::from(refdir);
+    let rt = woodshed_stems::runtime_for_host().expect("onnxruntime build for this platform");
+    let lib = store.verified_runtime(rt).unwrap();
+    let model = store.load(&woodshed_stems::HTDEMUCS).unwrap();
+    let mut core = woodshed_stems::demucs::OrtCore::new(&lib, &model, 0).unwrap();
+    let mut wav = hound::WavReader::open(refdir.join("mix.wav")).unwrap();
+    let ch = wav.spec().channels as usize;
+    let all: Vec<f32> = wav.samples::<f32>().map(|v| v.unwrap()).collect();
+    let l: Vec<f32> = all.iter().step_by(ch).copied().collect();
+    let r: Vec<f32> = all.iter().skip(ch - 1).step_by(ch).copied().collect();
+    let stems = woodshed_stems::demucs::separate(&mut core, &l, &r, &mut |_, _| {}).unwrap();
+    for (s, name) in woodshed_stems::demucs::SOURCES.iter().enumerate() {
+        let b = std::fs::read(refdir.join(format!("{name}.npy"))).unwrap();
+        let hl = u16::from_le_bytes([b[8], b[9]]) as usize;
+        let want: Vec<f32> = b[10 + hl..].chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+        let n = want.len() / 2;
+        for (c, got) in stems[s].iter().enumerate() {
+            let w = &want[c * n..(c + 1) * n];
+            let num: f64 = w.iter().zip(got).map(|(a, b)| ((a - b) as f64).powi(2)).sum();
+            let den: f64 = w.iter().map(|a| (*a as f64).powi(2)).sum();
+            let snr = 10.0 * (den / num.max(1e-30)).log10();
+            eprintln!("{name} channel {c}: {snr:.1} dB");
+            assert!(snr > 60.0, "{name} channel {c} differs from PyTorch: {snr:.1} dB");
+        }
+    }
+}
