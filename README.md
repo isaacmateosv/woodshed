@@ -98,4 +98,8 @@ The separation models are third-party (KUIELab's MDX-Net, as distributed by the 
 
 ## Licence
 
-[Business Source License 1.1](LICENSE). The source is open to read, learn from and change. Personal, educational and other non-commercial use is free, including in production. Selling it, bundling it into a paid product or running it as a hosted service needs a commercial licence. Each version becomes Apache-2.0 four years after its release; the date for the current code is 2030-12-18.
+Woodshed is free software under the [GNU General Public License v3.0 or later](LICENSE). Use it, study it, change it and share it. If you distribute a modified version, you must share its source under the same terms, so improvements stay open for every musician.
+
+## Support the project
+
+Woodshed is free and has no ads, accounts or tracking. If it helps you practise, you can support its development through the **Sponsor** button on this repository.
