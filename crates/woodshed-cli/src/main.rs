@@ -20,6 +20,7 @@ use woodshed_core::synth::{RenderOptions, render_notes};
 use woodshed_core::theory::tonic_name;
 use woodshed_core::transcribe::{ANALYSIS_SR, TranscribeInput, transcribe};
 use woodshed_core::types::{Articulation, ChannelMode, Instrument, Note, Overrides, Part, Settings, Transcription};
+use woodshed_stems::{MODEL_SR, ModelStore, Separator, Stem};
 
 /// Prints a line; a closed pipe (`woodshed lesson x | head`) ends the program quietly.
 macro_rules! out {
@@ -67,6 +68,36 @@ enum ChannelArg {
     Side,
 }
 
+#[derive(Clone, Copy, ValueEnum)]
+enum StemArg {
+    Bass,
+    /// guitars and keys
+    Other,
+}
+
+impl From<StemArg> for Stem {
+    fn from(s: StemArg) -> Stem {
+        match s {
+            StemArg::Bass => Stem::Bass,
+            StemArg::Other => Stem::Other,
+        }
+    }
+}
+
+#[derive(Subcommand)]
+enum ModelsCmd {
+    /// Download a model (asks first) or copy one you already have with --from
+    Install {
+        #[arg(value_enum)]
+        stem: StemArg,
+        #[arg(long)]
+        from: Option<PathBuf>,
+        /// agree to the download without being asked
+        #[arg(long)]
+        yes: bool,
+    },
+}
+
 #[derive(Subcommand)]
 enum Cmd {
     /// Transcribe a part of a track and print its lesson
@@ -85,9 +116,29 @@ enum Cmd {
         start: f64,
         #[arg(long, default_value_t = 0.0)]
         end: f64,
+        /// separate the part's stem on this device first (bass stem for bass, "other" for guitars)
+        #[arg(long)]
+        separate: bool,
         /// where to save the song (default: next to the audio, as NAME.woodshed.json)
         #[arg(short, long)]
         out: Option<PathBuf>,
+    },
+    /// Split a track into a stem and the backing without it, on this device
+    Separate {
+        audio: PathBuf,
+        #[arg(long, value_enum)]
+        stem: StemArg,
+        /// output folder (default: next to the audio)
+        #[arg(short, long)]
+        out: Option<PathBuf>,
+        /// run each chunk twice for a cleaner result (twice as slow)
+        #[arg(long)]
+        denoise: bool,
+    },
+    /// List, download or import the separation models
+    Models {
+        #[command(subcommand)]
+        action: Option<ModelsCmd>,
     },
     /// Print the lesson of a saved song
     Lesson {
@@ -139,7 +190,7 @@ fn main() {
 
 fn run(cli: Cli) -> Result<()> {
     match cli.cmd {
-        Cmd::Analyse { audio, part, channel, tuning, start, end, out } => {
+        Cmd::Analyse { audio, part, channel, tuning, start, end, separate, out } => {
             let part: Part = part.into();
             let mut settings = Settings::for_part(part);
             settings.channel = match channel {
@@ -157,7 +208,12 @@ fn run(cli: Cli) -> Result<()> {
             settings.start = start;
             settings.end = end;
             eprintln!("Decoding {}…", audio.display());
-            let a = decode_file(&audio, Limits::default())?;
+            let mut a = decode_file(&audio, Limits::default())?;
+            if separate {
+                let stem = if part == Part::Bass { Stem::Bass } else { Stem::Other };
+                let [l, r] = run_separation(&a, stem, false)?;
+                a = woodshed_audio::Audio { sr: MODEL_SR, channels: vec![l, r], truncated: a.truncated };
+            }
             if a.truncated {
                 eprintln!("note: only the first {} minutes are analysed", Limits::default().max_seconds / 60.0);
             }
@@ -184,6 +240,59 @@ fn run(cli: Cli) -> Result<()> {
             save_song(&path, &tr)?;
             print_lesson(&mut tr, false)?;
             eprintln!("\nSaved the song to {}. Score a take with:\n  woodshed score {} your-take.wav", path.display(), path.display());
+        }
+        Cmd::Separate { audio, stem, out, denoise } => {
+            let stem: Stem = stem.into();
+            let a = decode_file(&audio, Limits::default())?;
+            let [l, r] = run_separation(&a, stem, denoise)?;
+            let (ml, mr) = stereo_at_model_rate(&a);
+            let dir = out.unwrap_or_else(|| audio.parent().map(Path::to_path_buf).unwrap_or_default());
+            std::fs::create_dir_all(&dir).with_context(|| format!("cannot create {}", dir.display()))?;
+            let base = audio.file_stem().map_or("track".into(), |s| s.to_string_lossy().to_string());
+            let stem_path = dir.join(format!("{base}.{}.wav", stem.name()));
+            let minus_path = dir.join(format!("{base}.no-{}.wav", stem.name()));
+            write_wav(&stem_path, MODEL_SR, &[&l, &r])?;
+            let (bl, br) = (woodshed_stems::minus(&ml, &l), woodshed_stems::minus(&mr, &r));
+            write_wav(&minus_path, MODEL_SR, &[&bl, &br])?;
+            out!(
+                "Wrote\n  {}  the {} on its own\n  {}  the backing without it, to play along with",
+                stem_path.display(),
+                stem.name(),
+                minus_path.display()
+            );
+        }
+        Cmd::Models { action } => {
+            let store = model_store()?;
+            match action {
+                None => {
+                    out!("Models folder: {}", store.dir().display());
+                    for m in woodshed_stems::MODELS.iter() {
+                        let state = if store.has(m) { "installed" } else { "not installed" };
+                        out!("  {:<6} {:<22} {:>5.1} MB  {state}", m.stem.name(), m.file, m.bytes as f64 / 1e6);
+                    }
+                    out!("\nInstall with: woodshed models install bass   (or: other)");
+                }
+                Some(ModelsCmd::Install { stem, from, yes }) => {
+                    let spec = woodshed_stems::spec(stem.into());
+                    let path = match from {
+                        Some(f) => store.import(spec, &f)?,
+                        None => {
+                            if !yes && !confirm_download(spec)? {
+                                bail!("nothing downloaded");
+                            }
+                            let mut last = 0;
+                            store.download(spec, &mut |got, total| {
+                                let pct = got * 100 / total.max(1);
+                                if pct >= last + 10 {
+                                    eprintln!("  {pct}%");
+                                    last = pct;
+                                }
+                            })?
+                        }
+                    };
+                    out!("Installed and verified: {}", path.display());
+                }
+            }
         }
         Cmd::Lesson { song, json } => {
             let mut tr = load_song(&song)?;
@@ -233,6 +342,63 @@ fn run(cli: Cli) -> Result<()> {
         }
     }
     Ok(())
+}
+
+fn model_store() -> Result<ModelStore> {
+    if let Some(d) = std::env::var_os("WOODSHED_MODELS") {
+        return Ok(ModelStore::new(PathBuf::from(d)));
+    }
+    let dirs = directories::ProjectDirs::from("", "", "Woodshed").context("no home folder to keep models in")?;
+    Ok(ModelStore::new(dirs.data_dir().join("models")))
+}
+
+fn confirm_download(spec: &woodshed_stems::ModelSpec) -> Result<bool> {
+    use std::io::Write;
+    eprintln!("Woodshed needs the {} separation model to do this.", spec.stem.name());
+    eprintln!("  file:    {} ({:.1} MB)", spec.file, spec.bytes as f64 / 1e6);
+    eprintln!("  from:    {}", spec.url);
+    eprintln!("  model:   {}", spec.licence_note);
+    eprintln!("It is checked against a pinned SHA-256 before use. Nothing else is sent or received.");
+    eprint!("Download it now? [y/N] ");
+    std::io::stderr().flush().ok();
+    let mut answer = String::new();
+    std::io::stdin().read_line(&mut answer)?;
+    Ok(matches!(answer.trim(), "y" | "Y" | "yes" | "Yes"))
+}
+
+fn stereo_at_model_rate(a: &woodshed_audio::Audio) -> (Vec<f32>, Vec<f32>) {
+    let l = &a.channels[0];
+    let r = a.channels.get(1).unwrap_or(l);
+    let rs = |x: &[f32]| woodshed_core::dsp::resample(x, a.sr as f64, MODEL_SR as f64);
+    (rs(l), rs(r))
+}
+
+/// Loads (installing with consent if needed) the stem's model and separates the track.
+fn run_separation(a: &woodshed_audio::Audio, stem: Stem, denoise: bool) -> Result<[Vec<f32>; 2]> {
+    let store = model_store()?;
+    let spec = woodshed_stems::spec(stem);
+    if !store.has(spec) {
+        if !confirm_download(spec)? {
+            bail!("the {} model is needed; install it with `woodshed models install {}`", stem.name(), stem.name());
+        }
+        store.download(spec, &mut |_, _| {})?;
+    }
+    eprintln!("Loading the {} model…", stem.name());
+    let sep = Separator::new(spec, &store.load(spec)?)?;
+    let (l, r) = stereo_at_model_rate(a);
+    eprintln!(
+        "Separating the {} ({:.0} s of audio; roughly as long as the track on 4 cores)…",
+        stem.name(),
+        l.len() as f64 / MODEL_SR as f64
+    );
+    let mut last = usize::MAX;
+    let out = sep.separate(&l, &r, denoise, &mut |k, of| {
+        if k != last {
+            eprintln!("  {k}/{of}");
+            last = k;
+        }
+    })?;
+    Ok(out)
 }
 
 fn part_name(p: Part) -> &'static str {

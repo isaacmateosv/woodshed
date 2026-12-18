@@ -7,6 +7,14 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+realfft = "3.5.1"
+sha2 = "0.11.3"
+thiserror = "2.0.21"
+tract-onnx = "0.22.7"
+ureq = { version = "3.6.0", default-features = false, features = ["platform-verifier", "rustls"] }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+woodshed-core = { path = "../woodshed-core" }

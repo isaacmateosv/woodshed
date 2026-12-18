@@ -37,7 +37,7 @@ This repository is the native Rust rewrite of a working web prototype, which liv
 | Play-along scoring | **Done** for recorded takes: notes aligned by dynamic programming, verdict per note, timing in ms, latency compensation, one tip. Live scoring comes with the desktop app. |
 | Command-line tool (`woodshed`) | **Done**: `analyse`, `lesson`, `score`, `example` |
 | Audio decoding (WAV, FLAC, MP3, AAC/M4A, ALAC, Ogg) | **Done**, with size and duration caps |
-| On-device stem separation (`woodshed-stems`) | In progress |
+| On-device stem separation (`woodshed-stems`) | **Done**: the bass stem and the "other" stem (guitars and keys), plus a backing track with that stem taken out. Inference runs in pure Rust and matches onnxruntime to 117 dB. Takes about half the track's length on 4 cores. |
 | Desktop app with live play-along | In progress |
 
 ## Try it
@@ -57,6 +57,11 @@ woodshed score  demo/example-lead.woodshed.json demo/example-lead-take.wav --not
 # Your own track: pick the part, and optionally a section in seconds
 woodshed analyse song.mp3 --part bass --start 30 --end 60
 woodshed score song.woodshed.json my-take.wav --at 30 --latency 12
+
+# Stem separation on this device (the model is downloaded once, after you agree)
+woodshed analyse song.mp3 --part bass --separate       # analyse the bass stem, not the mix
+woodshed separate song.mp3 --stem other                # song.other.wav + song.no-other.wav
+woodshed models                                        # see what is installed
 ```
 
 `--at` is the song time where your take starts. `--latency` removes your audio interface's delay. `--speed 75` scores a take you played along at 75% speed. Record your take dry, straight from the instrument or with headphones on, so the backing track doesn't leak into it.
