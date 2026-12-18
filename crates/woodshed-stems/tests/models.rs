@@ -15,11 +15,7 @@ fn store() -> Option<ModelStore> {
 }
 
 fn read_f32(p: PathBuf) -> Vec<f32> {
-    std::fs::read(&p)
-        .unwrap_or_else(|e| panic!("{}: {e}", p.display()))
-        .chunks_exact(4)
-        .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-        .collect()
+    std::fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display())).as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect()
 }
 
 #[test]
@@ -114,7 +110,7 @@ fn htdemucs_matches_pytorch() {
     for (s, name) in woodshed_stems::demucs::SOURCES.iter().enumerate() {
         let b = std::fs::read(refdir.join(format!("{name}.npy"))).unwrap();
         let hl = u16::from_le_bytes([b[8], b[9]]) as usize;
-        let want: Vec<f32> = b[10 + hl..].chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+        let want: Vec<f32> = b[10 + hl..].as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect();
         let n = want.len() / 2;
         for (c, got) in stems[s].iter().enumerate() {
             let w = &want[c * n..(c + 1) * n];

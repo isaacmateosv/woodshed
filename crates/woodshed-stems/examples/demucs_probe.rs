@@ -17,7 +17,7 @@ fn read_wav(p: &str) -> Vec<Vec<f32>> {
 fn npy(p: &str) -> Vec<f32> {
     let b = std::fs::read(p).unwrap();
     let hl = u16::from_le_bytes([b[8], b[9]]) as usize;
-    b[10 + hl..].chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()
+    b[10 + hl..].as_chunks::<4>().0.iter().map(|c| f32::from_le_bytes(*c)).collect()
 }
 fn snr(want: &[f32], got: &[f32]) -> f64 {
     let n = want.len().min(got.len());
