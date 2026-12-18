@@ -98,7 +98,12 @@ The separation models are third-party (KUIELab's MDX-Net, as distributed by the 
 
 ## Licence
 
-Woodshed is free software under the [GNU General Public License v3.0 or later](LICENSE). Use it, study it, change it and share it. If you distribute a modified version, you must share its source under the same terms, so improvements stay open for every musician.
+Woodshed is free to use and not for sale. It is licensed under the [PolyForm Noncommercial License 1.0.0](LICENSE):
+
+- **Allowed, at no cost:** personal use, study, practice, teaching, research, and use by schools, charities and other non-profits. You may change the code and share it, with the licence and the [notice](NOTICE) attached.
+- **Not allowed:** any commercial use. That includes selling Woodshed or a modified version, putting it in a paid product, or offering it as a paid service.
+
+Woodshed is source-available rather than "open source" in the OSI sense, because it forbids commercial use.
 
 ## Support the project
 
