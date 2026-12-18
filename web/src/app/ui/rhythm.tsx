@@ -30,7 +30,7 @@ function vocabAt(CL: ChordLesson, tr: Transcription, t: number): { now?: ChordUs
   return { now, next };
 }
 
-function NowChord({ CL, tr, idle }: { CL: ChordLesson; tr: Transcription; idle: number }) {
+export function NowChord({ CL, tr, idle }: { CL: ChordLesson; tr: Transcription; idle: number }) {
   const pos = usePos();
   const { now, next } = vocabAt(CL, tr, pos ?? idle);
   if (!now) return <div class="now empty"><p class="fine">No chord here.</p></div>;

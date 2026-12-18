@@ -194,7 +194,8 @@ export function TabStaff({ notes, tuning, beats, bpb, downbeat, pos, sel, onSel,
         {counts?.length ? (
           <g>
             <text x="4" y={rowY0 + rows.length * 21} class="rowlab">Count</text>
-            {counts.map(c => <text key={c.beat} x={xAt(c.beat) - 6} y={rowY0 + rows.length * 21} class="cell count">{c.text}</text>)}
+            {/* a count that falls before the first note would sit on the row label */}
+            {counts.filter(c => xAt(c.beat) - 6 >= x0).map(c => <text key={c.beat} x={xAt(c.beat) - 6} y={rowY0 + rows.length * 21} class="cell count">{c.text}</text>)}
           </g>
         ) : null}
         {playX !== null && <line x1={playX} x2={playX} y1={top - 30} y2={H - 4} class="playhead" />}

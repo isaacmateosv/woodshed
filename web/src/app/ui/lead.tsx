@@ -131,14 +131,14 @@ function degreeOf(q: number, tonic: number, L: Lesson) {
   return DEG[semis];
 }
 
-function LiveNeck({ notes, ph, L, mode, lo, hi, title }: { notes: Note[]; ph: Phrase; L: Lesson; mode: LabelMode; lo: number; hi: number; title: string }) {
+export function LiveNeck({ notes, ph, L, mode, lo, hi, title }: { notes: Note[]; ph: Phrase; L: Lesson; mode: LabelMode; lo: number; hi: number; title: string }) {
   const pos = usePos();
   const active = pos === null ? null : notes.find(n => pos >= n.t && pos < n.t + Math.max(n.d, 0.08))?.id ?? null;
   const dots = useMemo(() => neckDots(notes, ph, L, mode, lo, hi, active), [notes, ph, L, mode, lo, hi, active]);
   return <Fretboard tuning={L.tuning} dots={dots} lo={lo} hi={hi} title={title} />;
 }
 
-function LiveTab(props: Omit<Parameters<typeof TabStaff>[0], 'pos'>) {
+export function LiveTab(props: Omit<Parameters<typeof TabStaff>[0], 'pos'>) {
   const pos = usePos();
   return <TabStaff {...props} pos={pos} />;
 }

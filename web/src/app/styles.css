@@ -387,3 +387,58 @@ form.inline input { flex: 1 1 160px; }
 .lstep-body > p:first-child { margin-top: 0; }
 .lstep-acts { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
 .lstep-done { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--line2); }
+
+/* ---------- polish ---------- */
+.speed output { font-size: 18px; }
+.tp-pop .ghost { justify-content: flex-start; padding: 0 8px; }
+kbd { font: 600 13px/1 var(--body); display: inline-block; min-width: 1.6em; padding: 3px 6px; border: 1px solid var(--line2); border-bottom-width: 2px; border-radius: 6px; background: var(--card); color: var(--ink); text-align: center; }
+.keys { display: grid; gap: 0; margin: 10px 0 0; }
+.keys > div { display: grid; grid-template-columns: minmax(150px, 40%) 1fr; gap: 12px; padding: 9px 0; border-top: 1px solid var(--line); align-items: baseline; }
+.keys dt { color: var(--ink2); display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.keys dt > span { display: inline-flex; gap: 4px; align-items: center; }
+.keys .or { font-size: 14px; padding: 0 2px; }
+.keys dd { margin: 0; }
+@media (max-width: 480px) {
+  .song-in h1 { font-size: 26px; }
+  .song-in .meta { font-size: 13px; }
+  .partsw { margin-top: 6px; gap: 6px; }
+  .psw { min-height: 48px; border-radius: 12px; }
+  .example-note { font-size: 13px; }
+  .stage-open, .transport .tog { padding: 0 12px; }
+}
+
+/* ---------- stage view: practising with the instrument in your hands ---------- */
+.stage { position: fixed; inset: 0; z-index: 60; background: var(--bg); color: var(--ink); display: grid; grid-template-rows: auto 1fr auto auto auto; outline: none;
+  padding: max(12px, env(safe-area-inset-top, 0px)) max(16px, 3vw) calc(12px + env(safe-area-inset-bottom, 0px)); }
+.stage-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.stage-meta { font-size: clamp(16px, 2vw, 22px); color: var(--ink2); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.stage-close { flex: none; }
+.stage-body { overflow: auto; display: flex; flex-direction: column; align-items: center; justify-content: safe center; text-align: center; gap: 6px; padding: 8px 0; }
+.stage-kicker { font-size: clamp(16px, 2.2vw, 24px); color: var(--accent); font-weight: 700; letter-spacing: .02em; }
+.stage-title { font-size: clamp(40px, 8vw, 96px); line-height: 1; }
+.stage-sub { font-size: clamp(16px, 2.2vw, 24px); color: var(--ink2); }
+.stage-tab, .stage-neck { width: min(100%, 1100px); }
+.stage-tab svg { width: 100%; height: auto; max-height: 31vh; }
+.stage-neck svg { width: 100%; height: auto; max-height: 20vh; }
+.stage-next { font-size: clamp(16px, 2vw, 22px); color: var(--ink2); }
+.stage-chord .now { justify-content: center; }
+.stage-chord .now-name { font-size: clamp(56px, 12vw, 140px); }
+.stage-prog { height: 6px; border-radius: 3px; background: var(--card2); overflow: hidden; margin: 6px auto 10px; width: min(100%, 1100px); }
+.stage-prog > div { height: 100%; background: var(--fill); transition: width .1s linear; }
+.stage-controls { display: flex; justify-content: center; gap: clamp(6px, 1.6vw, 18px); flex-wrap: wrap; }
+.stage-btn { flex-direction: column; gap: 2px; min-width: clamp(64px, 11vw, 112px); min-height: clamp(64px, 11vw, 104px); border-radius: 18px; border: 1.5px solid var(--line2); background: var(--card); font-size: clamp(26px, 4vw, 40px); line-height: 1; }
+.stage-btn small { font-size: clamp(12px, 1.4vw, 15px); color: var(--ink2); font-weight: 600; }
+.stage-btn.on { border-color: var(--ink); background: var(--ink); color: var(--bg); }
+.stage-btn.on small { color: var(--bg); }
+.stage-btn.play { background: var(--fill); border-color: var(--fill); color: #fff; min-width: clamp(84px, 15vw, 148px); }
+.stage-btn.play small { color: #fff; }
+.stage-btn.play.on { background: var(--ink); border-color: var(--ink); color: var(--bg); }
+.stage-hint { text-align: center; color: var(--ink2); font-size: 14px; margin-top: 8px; }
+@media (max-width: 480px) {
+  .stage-hint { display: none; }
+  .stage-controls { gap: 6px; flex-wrap: nowrap; }
+  .stage-btn { min-width: 52px; min-height: 64px; border-radius: 14px; font-size: 24px; padding: 0 4px; }
+  .stage-btn.play { min-width: 66px; }
+}
+@media (max-height: 560px) { .stage-neck, .stage-sub, .stage-next { display: none; } .stage-title { font-size: 34px; } .stage-btn { min-height: 56px; } }
+@media (prefers-reduced-motion: reduce) { .stage-prog > div { transition: none; } }

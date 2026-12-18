@@ -17,6 +17,7 @@ import type { WorkerJob } from './worker.ts';
 import { Seg, Sheet, fmtTime, posBus, usePos } from './ui/common.tsx';
 import { GrooveCard, LeadOverview, NoteFix, PhraseDetail, PhraseStrip, type LabelMode } from './ui/lead.tsx';
 import { ChordFix, RhythmLearn, type Region } from './ui/rhythm.tsx';
+import { Shortcuts, Stage } from './ui/stage.tsx';
 import { ExportView, FixSettings, PracticeView, type LoopTarget } from './ui/practice.tsx';
 import { Library, NewAnalysis, PARTS, groupTracks, type AudioSrc, type NewInit } from './ui/sheets.tsx';
 
@@ -151,6 +152,33 @@ function buildRequest(r: Region, grid: BeatGrid, tp: TP): PlayRequest {
   return { from, to: r.to, speed: tp.speed, loop: tp.loop, countIn, clicks, accents };
 }
 
+// ------------------------------------------------------------------ where you left off, per song
+
+interface Place { tab?: Tab; sel?: number; barSel?: [number, number] | null; speed?: number; at: number }
+const PLACE_KEY = 'woodshed.place.v1';
+function readPlaces(): Record<string, Place> {
+  try { const v = JSON.parse(localStorage.getItem(PLACE_KEY) || '{}'); return v && typeof v === 'object' ? v : {}; } catch { return {}; }
+}
+function placeOf(id: string): Place | undefined {
+  const r = readPlaces()[id] as unknown as Record<string, unknown> | undefined;
+  if (!r || typeof r !== 'object') return undefined;
+  const tab = TABS.find(t => t.v === r.tab)?.v;
+  const sel = typeof r.sel === 'number' && Number.isInteger(r.sel) && r.sel >= 0 && r.sel < 500 ? r.sel : undefined;
+  const bs = Array.isArray(r.barSel) && r.barSel.length === 2 && r.barSel.every((v: unknown) => Number.isInteger(v) && (v as number) >= 0 && (v as number) < 5000) ? r.barSel as [number, number] : null;
+  const speed = typeof r.speed === 'number' && r.speed >= 0.4 && r.speed <= 1 ? r.speed : undefined;
+  return { tab, sel, barSel: bs, speed, at: Number(r.at) || 0 };
+}
+function savePlace(id: string, p: Place) {
+  try {
+    const all = readPlaces();
+    all[id] = p;
+    // keep the 200 most recent songs
+    const keys = Object.keys(all).sort((a, b) => (all[b]?.at ?? 0) - (all[a]?.at ?? 0));
+    for (const k of keys.slice(200)) delete all[k];
+    localStorage.setItem(PLACE_KEY, JSON.stringify(all));
+  } catch { /* storage full or blocked: not worth bothering the player */ }
+}
+
 // ------------------------------------------------------------------ the app
 
 function App({ boot }: { boot: Snap }) {
@@ -169,7 +197,8 @@ function App({ boot }: { boot: Snap }) {
   const [tp, setTp] = useState<TP>(boot.tp ?? { speed: 0.75, src: 'rec', loop: true, countIn: true, click: false });
   const [playing, setPlaying] = useState(false);
   const [busy, setBusy] = useState('');
-  const [sheet, setSheet] = useState<null | 'new' | 'library'>(null);
+  const [sheet, setSheet] = useState<null | 'new' | 'library' | 'keys'>(null);
+  const [stage, setStage] = useState(false);
   const [newInit, setNewInit] = useState<NewInit | null>(null);
   const [toast, setToast] = useState('');
   const [hist, setHist] = useState<{ tr: Transcription; ov: Overrides }[]>([]);
@@ -342,8 +371,18 @@ function App({ boot }: { boot: Snap }) {
     const next = { doc, example: false, audio: keepAudio };
     docRef.current = next;
     setOpen(next);
-    if (!keepUi) resetUi(doc.part);
+    if (!keepUi) { resetUi(doc.part); restorePlace(doc); }
     synthCache.current = null;
+  };
+  const restorePlace = (doc: SongDoc, keepTab = false) => {
+    const pl = placeOf(doc.id);
+    if (!pl) return;
+    if (pl.tab && !keepTab) setTab(pl.tab);
+    if (pl.sel !== undefined) setSel(pl.sel);
+    if (pl.barSel) setBarSel(pl.barSel);
+    if (pl.speed) setTp(t => ({ ...t, speed: pl.speed! }));
+    const where = doc.part === 'rhythm' ? (pl.barSel ? `bar ${pl.barSel[0] + 1}` : '') : pl.sel ? `phrase ${pl.sel + 1}` : '';
+    if (where || pl.speed) showToast(`Picked up where you left off${where ? `: ${where}` : ''}${pl.speed ? ` at ${Math.round(pl.speed * 100)}%` : ''}.`);
   };
   const openExample = (p: Part) => {
     stopAll();
@@ -368,6 +407,7 @@ function App({ boot }: { boot: Snap }) {
     openDoc(doc, null, true);
     // keep the section (Learn, Practise...) and play-along mode; the selection belongs to the old part
     setSel(0); setChunk(null); setBarSel(null); setCustom(null); setHist([]); setMode(doc.part === 'bass' ? 'role' : 'deg');
+    restorePlace(doc, true);
   };
   const decodePart = (p: Part) => {
     if (!canDecode) return;
@@ -421,7 +461,12 @@ function App({ boot }: { boot: Snap }) {
         setLibrary(list);
         const want = boot.songId ? list.find(d => d.id === boot.songId) : undefined;
         if (want) openDoc(want, null, true);
-        else if (!touched.current && !boot.exPart && list.length) openDoc(list[0], null);
+        else if (!touched.current && !boot.exPart && list.length) {
+          // reopen the part practised last, not just the newest file
+          const pl = (d: SongDoc) => placeOf(d.id)?.at ?? 0;
+          const best = list.reduce((a, d) => (pl(d) > pl(a) ? d : a), list[0]);
+          openDoc(best, null);
+        }
       } catch {
         if (live) { setLibrary([]); showToast('Your saved songs could not be loaded right now.'); }
       }
@@ -433,6 +478,12 @@ function App({ boot }: { boot: Snap }) {
   const snap = useRef<Snap>({});
   snap.current = { songId: open.example ? undefined : open.doc.id, exPart: open.example ? part : undefined, tab, sel: selP, chunk, barSel, tp };
   useEffect(() => { hot()?.snapshot?.(() => snap.current); }, []);
+  useEffect(() => {
+    if (open.example || !touched.current) return;
+    const id = open.doc.id;
+    const t = window.setTimeout(() => savePlace(id, { tab, sel: selP, barSel, speed: tp.speed, at: Date.now() }), 400);
+    return () => clearTimeout(t);
+  }, [open.doc.id, open.example, tab, selP, barSel, tp.speed]);
 
   // ---- Markdown export of every phrase (the page shows one at a time) ----
   const exportRows = useRef<() => Record<string, string>[]>(() => []);
@@ -452,18 +503,43 @@ function App({ boot }: { boot: Snap }) {
   keyRef.current = e => {
     const tg = e.target as HTMLElement;
     if (sheet || e.metaKey || e.ctrlKey || e.altKey || /^(INPUT|SELECT|TEXTAREA)$/.test(tg.tagName) || tg.isContentEditable) return;
-    // part keys work even while a button has focus (right after clicking the switcher)
-    if (e.key === '1' || e.key === '2' || e.key === '3') { const p = PARTS[Number(e.key) - 1].v; if (p !== part) { e.preventDefault(); goPart(p); } return; }
-    // a focused button or summary keeps its own space and arrow keys
-    if (/^(BUTTON|SUMMARY)$/.test(tg.tagName)) return;
-    if (e.key === ' ') { e.preventDefault(); play(); }
-    else if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
-      const d = e.key === 'ArrowRight' ? 1 : -1;
-      if (part !== 'rhythm' && nPhr) { pickPhrase(Math.max(0, Math.min(nPhr - 1, selP + d))); e.preventDefault(); }
-      else if (CL?.bars.length) { const b = Math.max(0, Math.min(CL.bars.length - 1, (barSel?.[0] ?? -1) + d)); pickBars([b, b]); e.preventDefault(); }
-    }
+    const k = e.key;
+    const act = (fn: () => void) => { e.preventDefault(); touched.current = true; fn(); };
+    // these work even while a button has focus (right after clicking one)
+    if (k === '1' || k === '2' || k === '3') { const p = PARTS[Number(k) - 1].v; if (p !== part) act(() => goPart(p)); return; }
+    if (k === 'f' || k === 'F') return act(() => setStage(v => !v));
+    if (k === 'Escape' && stage) return act(() => setStage(false));
+    if (k === '?') return act(() => setSheet('keys'));
+    if (k === '-' || k === '_' || k === '[') return act(() => bump(-0.05));
+    if (k === '+' || k === '=' || k === ']') return act(() => bump(0.05));
+    if (k === 'l' || k === 'L') return act(() => setTp(t => ({ ...t, loop: !t.loop })));
+    if (k === 'w' || k === 'W') return act(() => setWholeMode(!whole));
+    if (k === 's' || k === 'S') return act(() => setTp(t => ({ ...t, src: t.src === 'rec' ? 'synth' : 'rec' })));
+    if (k === 'c' || k === 'C') return act(() => setTp(t => ({ ...t, countIn: !t.countIn })));
+    if (k === 'm' || k === 'M') return act(() => setTp(t => ({ ...t, click: !t.click })));
+    if (k === 'PageDown' || k === 'PageUp') return act(() => step(k === 'PageDown' ? 1 : -1));
+    // A button that was clicked keeps focus, but the player's hands are on the instrument now:
+    // space and arrows drive playback. Reached with Tab, a button keeps its own keys.
+    const kept = /^(BUTTON|SUMMARY)$/.test(tg.tagName) && !stage && (!byPointer.current || !!tg.closest('[role=tablist],[role=radiogroup],.seg'));
+    if (kept) return;
+    if (k === ' ') act(play);
+    else if (k === 'ArrowRight' || k === 'ArrowLeft') act(() => step(k === 'ArrowRight' ? 1 : -1));
   };
-  useEffect(() => { const h = (e: KeyboardEvent) => keyRef.current(e); addEventListener('keydown', h); return () => removeEventListener('keydown', h); }, []);
+  // one step through the phrases (or bars, for the rhythm part)
+  const step = (d: number) => {
+    if (part !== 'rhythm' && nPhr) pickPhrase(Math.max(0, Math.min(nPhr - 1, selP + d)));
+    else if (CL?.bars.length) { const b = Math.max(0, Math.min(CL.bars.length - 1, (barSel?.[0] ?? -1) + d)); pickBars([b, b]); }
+  };
+  const bump = (d: number) => setTp(t => ({ ...t, speed: Math.max(0.4, Math.min(1, Math.round((t.speed + d) * 100) / 100)) }));
+  const setWholeMode = (on: boolean) => { if (on) { setWhole(true); setCustom(null); setChunk(null); setTp(t => ({ ...t, loop: false })); } else { setWhole(false); setCustom(null); } };
+  // was the last thing the player did a click or tap (rather than moving with Tab)?
+  const byPointer = useRef(true);
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => { if (e.key === 'Tab') byPointer.current = false; keyRef.current(e); };
+    const p = () => { byPointer.current = true; };
+    addEventListener('keydown', h); addEventListener('pointerdown', p, true);
+    return () => { removeEventListener('keydown', h); removeEventListener('pointerdown', p, true); };
+  }, []);
 
   // ---- selection ----
   const pickPhrase = (i: number) => { touched.current = true; setSel(i); setChunk(null); setCustom(null); setWhole(false); };
@@ -612,15 +688,16 @@ function App({ boot }: { boot: Snap }) {
           <div class="tp-label">{region.label}</div>
           <LiveTime region={region} busy={busy} />
         </div>
-        <button type="button" class={`tog${tp.loop ? ' on' : ''}`} aria-pressed={tp.loop} onClick={() => setTp({ ...tp, loop: !tp.loop })}>Loop</button>
+        <button type="button" class={`tog${tp.loop ? ' on' : ''}`} aria-pressed={tp.loop} aria-keyshortcuts="L" onClick={() => setTp({ ...tp, loop: !tp.loop })}>Loop</button>
+        <button type="button" class="secondary stage-open" aria-keyshortcuts="F" onClick={() => setStage(true)} title="Stage view: big controls for practising (F)">Stage</button>
         <div class="tp-row2">
         <Seg id="tp-what" label="What to play" small value={whole ? 'all' : 'sel'}
           options={[{ v: 'sel', label: part === 'rhythm' ? 'Selection' : 'Phrase', hint: 'Loop what you are learning' }, { v: 'all', label: 'Whole track', hint: part === 'rhythm' ? 'Play along from start to end' : 'Play along from start to end; the lesson follows the solo' }]}
-          onChange={v => { touched.current = true; if (v === 'all') { setWhole(true); setCustom(null); setChunk(null); setTp(t => ({ ...t, loop: false })); } else { setWhole(false); setCustom(null); } }} />
+          onChange={v => { touched.current = true; setWholeMode(v === 'all'); }} />
         <div class="speed" role="group" aria-label="Speed">
-          <button type="button" aria-label="Slower" onClick={() => setTp({ ...tp, speed: Math.max(0.4, Math.round((tp.speed - 0.05) * 100) / 100) })}>−</button>
+          <button type="button" aria-label="Slower" onClick={() => bump(-0.05)}>−</button>
           <output aria-live="polite">{Math.round(tp.speed * 100)}%</output>
-          <button type="button" aria-label="Faster" onClick={() => setTp({ ...tp, speed: Math.min(1, Math.round((tp.speed + 0.05) * 100) / 100) })}>+</button>
+          <button type="button" aria-label="Faster" onClick={() => bump(0.05)}>+</button>
         </div>
         <Seg id="tp-src" label="Sound" small value={tp.src} options={[{ v: 'rec', label: 'Recording', hint: open.audio ? 'The track itself, slowed without changing pitch' : 'Attach the track to hear it' }, { v: 'synth', label: 'Synth', hint: 'Only the transcribed part, played by a synth' }]} onChange={v => setTp({ ...tp, src: v })} />
         <details class="tp-more">
@@ -628,13 +705,21 @@ function App({ boot }: { boot: Snap }) {
           <div class="tp-pop">
             <label class="check"><input type="checkbox" id="tp-count" checked={tp.countIn} onChange={e => setTp({ ...tp, countIn: (e.currentTarget as HTMLInputElement).checked })} /> Count in one bar</label>
             <label class="check"><input type="checkbox" id="tp-click" checked={tp.click} onChange={e => setTp({ ...tp, click: (e.currentTarget as HTMLInputElement).checked })} /> Metronome click</label>
-            <p class="fine">Keys: space plays or stops; left and right arrows step through {part === 'rhythm' ? 'bars' : 'phrases'}.</p>
+            <button type="button" class="ghost small" onClick={e => { (e.currentTarget.closest('details') as HTMLDetailsElement | null)?.removeAttribute('open'); setSheet('keys'); }}>Keyboard and pedal shortcuts <kbd>?</kbd></button>
           </div>
         </details>
         </div>
       </footer>
 
+      {stage && (
+        <Stage part={part} tr={view.tr} L={L} CL={CL} sel={selP} region={region} playing={playing} busy={busy} speed={tp.speed} loop={tp.loop}
+          partLabel={`${PART_LABEL[part]} · ${open.doc.title}`} onPlay={play} onStep={step} onSpeed={bump} onLoop={() => setTp(t => ({ ...t, loop: !t.loop }))} onClose={() => setStage(false)} />
+      )}
       {toast && <div class="toast" role="status">{toast}</div>}
+      <Sheet open={sheet === 'keys'} onClose={() => setSheet(null)} title="Shortcuts">
+        <p class="fine">For practising with the instrument in your hands. A page-turner pedal works too: it sends Page Up and Page Down.</p>
+        <Shortcuts />
+      </Sheet>
 
       <Sheet open={sheet === 'new'} onClose={() => { engine.cancel(); setSheet(null); }} title="New analysis" wide>
         <NewAnalysis init={newInit} analyse={engine.analyse} cancel={engine.cancel} storeNote={storeNote}
