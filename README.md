@@ -98,4 +98,4 @@ The separation models are third-party (KUIELab's MDX-Net, as distributed by the 
 
 ## Licence
 
-No licence has been chosen yet, so the default applies: all rights reserved.
+[Business Source License 1.1](LICENSE). The source is open to read, learn from and change. Personal, educational and other non-commercial use is free, including in production. Selling it, bundling it into a paid product or running it as a hosted service needs a commercial licence. Each version becomes Apache-2.0 four years after its release; the date for the current code is 2030-12-18.
