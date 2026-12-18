@@ -1,0 +1,21 @@
+{
+  "name": "woodshed",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Turn any solo into a practice plan: lead-line transcription, tab, theory, mnemonics and spaced practice — all on-device.",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test test/*.test.ts"
+  },
+  "license": "MIT",
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "esbuild": "^0.25.10",
+    "typescript": "^5.9.3"
+  },
+  "dependencies": {
+    "preact": "^10.27.2"
+  }
+}
