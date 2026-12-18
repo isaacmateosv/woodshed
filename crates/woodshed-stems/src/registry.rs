@@ -118,7 +118,7 @@ pub const MODELS: [ModelSpec; 2] = [
 /// is reproducible: a local run of the same script gives a file with this same hash.
 pub const HTDEMUCS: Asset = Asset {
     file: "htdemucs.onnx",
-    url: "https://github.com/isaacmateosv/woodshed/releases/download/models-v2/htdemucs.onnx",
+    url: "https://github.com/isaacmateosv/woodshed/releases/download/models-v1/htdemucs.onnx",
     sha256: "b1c19cbaafee68b4508c15cd1f8593af46a838909ab8d156181aafa398e33b18",
     bytes: 174_264_717,
 };
