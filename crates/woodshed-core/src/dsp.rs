@@ -74,7 +74,7 @@ pub fn biquad(x: &mut [f32], kind: FilterKind, f0: f64, sr: f64, q: f64) {
     }
 }
 
-/// Windowed-sinc resampler (adequate for analysis; the audio crate uses a polyphase one).
+/// Windowed-sinc resampler (32 taps, Hann window), used to bring any input to the analysis rate.
 pub fn resample(x: &[f32], from: f64, to: f64) -> Vec<f32> {
     if from == to {
         return x.to_vec();

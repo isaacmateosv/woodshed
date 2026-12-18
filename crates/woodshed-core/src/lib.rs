@@ -16,6 +16,7 @@ pub mod lesson;
 pub mod notes;
 pub mod pitch;
 pub mod rhythm;
+pub mod score;
 pub mod strums;
 pub mod strumsynth;
 pub mod synth;

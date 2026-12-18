@@ -34,9 +34,32 @@ This repository is the native Rust rewrite of a working web prototype, which liv
 | Analysis engine (`woodshed-core`) | **Done.** On the golden tracks, its output matches the prototype value for value. |
 | Teaching layer: theory, fretboard fingering, chord shapes, lessons | **Done.** All six golden lessons match the prototype word for word. |
 | Built-in example tracks (original material, no song is quoted) | **Done.** The synthesised audio matches the prototype sample for sample. |
-| Play-along scoring | In progress |
+| Play-along scoring | **Done** for recorded takes: notes aligned by dynamic programming, verdict per note, timing in ms, latency compensation, one tip. Live scoring comes with the desktop app. |
+| Command-line tool (`woodshed`) | **Done**: `analyse`, `lesson`, `score`, `example` |
+| Audio decoding (WAV, FLAC, MP3, AAC/M4A, ALAC, Ogg) | **Done**, with size and duration caps |
 | On-device stem separation (`woodshed-stems`) | In progress |
-| Audio I/O, command-line tool, desktop app | In progress |
+| Desktop app with live play-along | In progress |
+
+## Try it
+
+You need [Rust](https://rustup.rs) 1.88 or newer.
+
+```sh
+git clone https://github.com/isaacmateosv/woodshed && cd woodshed
+cargo install --path crates/woodshed-cli     # installs the `woodshed` command
+
+# No guitar needed for a first look: each built-in example comes with a "student" take
+# that has a few mistakes in it.
+woodshed example lead -o demo
+woodshed lesson demo/example-lead.woodshed.json
+woodshed score  demo/example-lead.woodshed.json demo/example-lead-take.wav --notes
+
+# Your own track: pick the part, and optionally a section in seconds
+woodshed analyse song.mp3 --part bass --start 30 --end 60
+woodshed score song.woodshed.json my-take.wav --at 30 --latency 12
+```
+
+`--at` is the song time where your take starts. `--latency` removes your audio interface's delay. `--speed 75` scores a take you played along at 75% speed. Record your take dry, straight from the instrument or with headphones on, so the backing track doesn't leak into it.
 
 ## Architecture
 

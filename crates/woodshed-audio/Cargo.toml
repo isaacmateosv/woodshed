@@ -7,6 +7,12 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+symphonia = { version = "0.6.1", default-features = false, features = ["wav", "pcm", "mp3", "flac", "vorbis", "ogg", "aac", "isomp4", "alac", "adpcm"] }
+thiserror = "2.0.21"
+woodshed-core = { version = "0.1.0", path = "../woodshed-core" }
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+hound = "3.5.1"
