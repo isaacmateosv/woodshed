@@ -459,3 +459,10 @@ kbd { font: 600 13px/1 var(--body); display: inline-block; min-width: 1.6em; pad
 .mix-row output { font-variant-numeric: tabular-nums; min-width: 4ch; text-align: right; }
 .mix-row p { grid-column: 1 / -1; margin: 0; }
 @media (max-width: 480px) { .mix-open span { display: none; } }
+
+/* ---------- player's-eye neck ---------- */
+.neck3d { max-width: 900px; }
+.neck3d .neck-side { fill: #5b3a24; }
+.neck3d .nut { stroke-width: 5; }
+.neck3d .fret { stroke-width: 2; }
+.neck3d .dot text { font-weight: 700; }

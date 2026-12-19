@@ -39,6 +39,7 @@ This repository is the native Rust rewrite of a working web prototype, which liv
 | Audio decoding (WAV, FLAC, MP3, AAC/M4A, ALAC, Ogg) | **Done**, with size and duration caps |
 | On-device stem separation (`woodshed-stems`) | **Done**: Hybrid Transformer Demucs gives drums, bass, guitars and keys, and vocals in one pass, plus a backing track without your part. On a dense test mix it scores 11.9 dB (bass) and 14.9 dB (guitars and keys), against 8.6 and 3.2 for the MDX-Net fallback. Matches PyTorch's own output to about 80 dB, in about half the track's length on 4 cores. |
 | Hearing your part (web lab) | **Done.** *Focus* brings the studied part forward in the recording, with an EQ shaped for solo, rhythm or bass. A synced *synth guide* can double the part over the recording, and a Mix panel (key X) sets all three levels. The synth voices have a doubled string, an amp, a speaker cabinet and a small room. The recording stays the default sound. |
+| Player's-eye fretboard (web lab) | **Done.** The neck as you see it looking down at your own guitar: real fret spacing in true perspective, the low string nearest you. Switch with V or the *Diagram / Player's eye* control; Stage view follows the same choice. |
 | Focus mix with real stems (`woodshed separate`) | **Done.** Writes the track with the chosen stem 9 dB forward (`--focus` sets the amount), next to the stem and the backing. |
 | Desktop app with live play-along | In progress |
 

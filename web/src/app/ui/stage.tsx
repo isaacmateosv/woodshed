@@ -23,6 +23,7 @@ export const SHORTCUTS: { keys: string[][]; text: string }[] = [
   { keys: [['M']], text: 'Metronome click on or off' },
   { keys: [['1', '2', '3']], text: 'Solo, rhythm or bass' },
   { keys: [['F']], text: 'Stage view on or off' },
+  { keys: [['V']], text: "Neck view: diagram or player's eye" },
   { keys: [['?']], text: 'This list' },
 ];
 

@@ -11,6 +11,7 @@ import { tonicName } from '../engine/theory.ts';
 import type { StrumEvent } from '../engine/strumsynth.ts';
 import { BufferPlayer, MediaPlayer, analysisSignal, audioCtx, decodeFile, wavBlob, cleanMix, ANALYSIS_SR, DEFAULT_MIX, type Mix, type PlayRequest } from './audio.ts';
 import { MixPanel, mixSummary } from './ui/mix.tsx';
+import { toggleNeckView } from './ui/neck3d.tsx';
 import { EXAMPLE_TITLES, exampleTranscription } from './examples.ts';
 import { SongStore, fingerprint, newCard, newId, rate, sameTrack, today, type Progress, type SongDoc } from './store.ts';
 import { hot } from './platform.ts';
@@ -541,6 +542,7 @@ function App({ boot }: { boot: Snap }) {
     if (k === 's' || k === 'S') return act(() => setTp(t => ({ ...t, src: t.src === 'rec' ? 'synth' : 'rec' })));
     if (k === 'c' || k === 'C') return act(() => setTp(t => ({ ...t, countIn: !t.countIn })));
     if (k === 'm' || k === 'M') return act(() => setTp(t => ({ ...t, click: !t.click })));
+    if (k === 'v' || k === 'V') return act(() => toggleNeckView());
     if (k === 'x' || k === 'X') return act(() => setSheet(v => (v === 'mix' ? null : 'mix')));
     if (k === 'PageDown' || k === 'PageUp') return act(() => step(k === 'PageDown' ? 1 : -1));
     // A button that was clicked keeps focus, but the player's hands are on the instrument now:

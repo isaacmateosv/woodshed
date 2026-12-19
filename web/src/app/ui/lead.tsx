@@ -2,6 +2,7 @@
 // curve, chunks, theory, memory hooks, drills) and the note editor used in the Fix tab.
 
 import type { ComponentChildren } from 'preact';
+import { PlayerFretboard, setNeckView, useNeckView } from './neck3d.tsx';
 import { useMemo, useState } from 'preact/hooks';
 import type { Groove, Lesson, Note, Part, Phrase, Transcription, Tuning } from '../../engine/types.ts';
 import type { ChordLesson } from '../../engine/chordlesson.ts';
@@ -135,7 +136,16 @@ export function LiveNeck({ notes, ph, L, mode, lo, hi, title }: { notes: Note[];
   const pos = usePos();
   const active = pos === null ? null : notes.find(n => pos >= n.t && pos < n.t + Math.max(n.d, 0.08))?.id ?? null;
   const dots = useMemo(() => neckDots(notes, ph, L, mode, lo, hi, active), [notes, ph, L, mode, lo, hi, active]);
-  return <Fretboard tuning={L.tuning} dots={dots} lo={lo} hi={hi} title={title} />;
+  const view = useNeckView();
+  return view === 'player'
+    ? <PlayerFretboard tuning={L.tuning} dots={dots} lo={lo} hi={hi} title={title} />
+    : <Fretboard tuning={L.tuning} dots={dots} lo={lo} hi={hi} title={title} />;
+}
+
+/** Diagram or player's eye: one choice for every neck in the app (key V). */
+export function NeckViewSwitch() {
+  const view = useNeckView();
+  return <Seg id="neckview" label="Neck view" small value={view} options={[{ v: 'flat', label: 'Diagram', hint: 'Flat, like a chord chart (V)' }, { v: 'player', label: "Player's eye", hint: 'The neck as you see it looking down at your guitar (V)' }]} onChange={setNeckView} />;
 }
 
 export function LiveTab(props: Omit<Parameters<typeof TabStaff>[0], 'pos'>) {
@@ -229,6 +239,7 @@ export function PhraseDetail({ tr, L, part, sel, chunk, setChunk, mode, setMode,
         <LiveNeck notes={notes} ph={ph} L={L} mode={mode} lo={winLo} hi={winHi} title={`Neck diagram for phrase ${sel + 1}`} />
         <div class="neck-head">
           <Seg id="labels" label="Labels on the neck" small value={mode} options={modes} onChange={setMode} />
+          <NeckViewSwitch />
           <span class="fine">Filled: notes played · outlined: the rest of the scale · squares: {tn}</span>
         </div>
         {where.length > 0 && <Bullets items={where} />}
