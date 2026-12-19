@@ -12,20 +12,22 @@ Pick a track and choose the part you want to learn: the **lead line**, the **rhy
 
 Then it listens to you play it and tells you how close you are.
 
-Everything runs on your own machine. There is no account, no upload and no telemetry.
+Everything runs on your own machine. There is no account, no upload and no telemetry. It goes online only to download the separation model when you agree, and to check for updates if you allow it.
 
 ## Install
 
-Download Woodshed for your computer from the [latest release](https://github.com/isaacmateosv/woodshed/releases):
+[![Download the latest version](https://img.shields.io/github/v/release/isaacmateosv/woodshed?label=Download&style=for-the-badge&color=e04a3f)](https://github.com/isaacmateosv/woodshed/releases/latest)
 
-| Your computer | Download |
+| Your computer | Download (always the newest version) |
 |---|---|
-| Windows 10 or 11 | `Woodshed-…-windows-x64-setup.exe`: open it and follow the steps (no administrator password) |
-| Mac, Apple silicon or Intel | `Woodshed-…-macos.dmg`: open it and drag Woodshed onto Applications |
-| Ubuntu, Debian, Mint | `woodshed-…-linux-x86_64.deb`: double-click to install |
-| Other Linux | `Woodshed-…-linux-x86_64.AppImage`: make it executable and double-click |
+| Windows 10 or 11 | **[Woodshed for Windows](https://github.com/isaacmateosv/woodshed/releases/latest/download/Woodshed-windows-x64-setup.exe)**: open it and follow the steps (no administrator password) |
+| Mac, Apple silicon or Intel | **[Woodshed for Mac](https://github.com/isaacmateosv/woodshed/releases/latest/download/Woodshed-macos.dmg)**: open it and drag Woodshed onto Applications |
+| Ubuntu, Debian, Mint | **[Woodshed .deb](https://github.com/isaacmateosv/woodshed/releases/latest/download/woodshed-linux-amd64.deb)**: double-click to install |
+| Other Linux | **[Woodshed AppImage](https://github.com/isaacmateosv/woodshed/releases/latest/download/Woodshed-linux-x86_64.AppImage)**: make it executable and double-click |
 
-It works straight away: the analysis, lessons, slow-down and scoring need no download and no account. The release notes explain the one-time "unknown publisher" prompt of this unsigned preview, and how to uninstall. Before your first play-along, open **Settings** and press **Measure** so your sound card's delay is taken out of your timing.
+It works straight away: the analysis, lessons, slow-down and scoring need no download and no account. Woodshed is free and not signed with paid certificates, so the first time you open each version your system asks whether you trust it; the [release notes](https://github.com/isaacmateosv/woodshed/releases/latest) show how. Before your first play-along, open **Settings** and press **Measure** so your sound card's delay is taken out of your timing.
+
+**Updates:** if you allow it, Woodshed checks for a new version when it starts and shows an **Update** button that downloads the right file for your system. Install it over the old one; your settings and models stay.
 
 ## What it does
 

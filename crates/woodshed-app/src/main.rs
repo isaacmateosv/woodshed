@@ -10,6 +10,7 @@ mod engine;
 mod live;
 mod session;
 mod stretch;
+mod update;
 
 fn main() -> eframe::Result {
     let options = eframe::NativeOptions {

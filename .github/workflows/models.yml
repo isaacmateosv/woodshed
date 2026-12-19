@@ -71,4 +71,5 @@ jobs:
             cat tools/models/LICENSE-htdemucs
             echo '```'
           } > notes.md
-          gh release create "$TAG" dist/htdemucs.onnx dist/LICENSE-htdemucs dist/SHA256SUMS --title "Separation model ($TAG)" --notes-file notes.md --repo "$REPO"
+          # --latest=false: "Latest" belongs to the app, whose download links rely on it
+          gh release create "$TAG" dist/htdemucs.onnx dist/LICENSE-htdemucs dist/SHA256SUMS --latest=false --title "Separation model ($TAG)" --notes-file notes.md --repo "$REPO"

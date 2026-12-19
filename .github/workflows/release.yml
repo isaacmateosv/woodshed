@@ -3,6 +3,8 @@ name: release
 # Builds the installers (Windows setup, macOS disk image, Linux .deb and AppImage) and the
 # command-line tool on each platform.
 # - Run by hand (Actions > release > Run workflow): also attests each file and publishes a release.
+# File names carry no version, so releases/latest/download/NAME is always the newest file: the
+# README's download buttons and the app's update check rely on these names.
 # - On a push that touches packaging: builds everything and keeps it as a workflow artifact only,
 #   so installer changes are tried on real macOS and Windows before anyone ships them.
 
@@ -12,7 +14,7 @@ on:
       tag:
         description: Release tag to create
         required: true
-        default: v0.1.0-preview.2
+        default: v0.1.0
   push:
     branches: [master]
     paths:
@@ -48,6 +50,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12
         with:
           toolchain: stable
+      - name: The tag must match the app's version
+        if: env.PUBLISHING == 'true'
+        run: |
+          v=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          case "$TAG" in
+            "v$v") echo "Releasing version $v" ;;
+            "v$v"-*) echo "Pre-release of version $v" ;;
+            *) echo "::error::Tag $TAG does not match the version in Cargo.toml ($v). Bump the version first, or the app would keep offering itself as an update."; exit 1 ;;
+          esac
       - name: System libraries (audio, windowing)
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
       # no cache: release builds start clean, so nothing from an earlier run can leak in
@@ -61,11 +72,11 @@ jobs:
           packaging/linux/fetch-appimage-tools.sh
           cargo packager -p woodshed-app --release -f deb,appimage
           mkdir dist
-          mv target/release/*.deb "dist/woodshed-$TAG-linux-x86_64.deb"
-          mv target/release/*.AppImage "dist/Woodshed-$TAG-linux-x86_64.AppImage"
+          mv target/release/*.deb dist/woodshed-linux-amd64.deb
+          mv target/release/*.AppImage dist/Woodshed-linux-x86_64.AppImage
           dpkg-deb -I dist/*.deb
       - name: Command-line tool
-        run: packaging/cli-archive.sh target/release/woodshed "woodshed-cli-$TAG-linux-x86_64" tar.gz
+        run: packaging/cli-archive.sh target/release/woodshed woodshed-cli-linux-x86_64 tar.gz
       - if: env.PUBLISHING == 'true'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -132,9 +143,9 @@ jobs:
           mkdir -p dist dmg
           cp -R target/universal-apple-darwin/release/Woodshed.app dmg/
           ln -s /Applications dmg/Applications
-          hdiutil create -volname "Woodshed" -srcfolder dmg -ov -format UDZO "dist/Woodshed-$TAG-macos.dmg"
+          hdiutil create -volname "Woodshed" -srcfolder dmg -ov -format UDZO dist/Woodshed-macos.dmg
       - name: Command-line tool
-        run: packaging/cli-archive.sh target/universal-apple-darwin/release/woodshed "woodshed-cli-$TAG-macos-universal" tar.gz
+        run: packaging/cli-archive.sh target/universal-apple-darwin/release/woodshed woodshed-cli-macos-universal tar.gz
       - if: env.PUBLISHING == 'true'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -170,9 +181,9 @@ jobs:
           cargo install cargo-packager --version "$PACKAGER_VERSION" --locked
           cargo packager -p woodshed-app --release -f nsis
           mkdir -p dist
-          mv target/release/*-setup.exe "dist/Woodshed-$TAG-windows-x64-setup.exe"
+          mv target/release/*-setup.exe dist/Woodshed-windows-x64-setup.exe
       - name: Command-line tool
-        run: packaging/cli-archive.sh target/release/woodshed.exe "woodshed-cli-$TAG-windows-x64" zip
+        run: packaging/cli-archive.sh target/release/woodshed.exe woodshed-cli-windows-x64 zip
       - if: env.PUBLISHING == 'true'
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -205,4 +216,6 @@ jobs:
         run: |
           (cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS)
           sed -e "s/{{TAG}}/$TAG/g" -e "s|{{REPO}}|$REPO|g" -e "s/{{SHA}}/$SHA/g" packaging/release-notes.md > notes.md
-          gh release create "$TAG" dist/* --prerelease --target "$SHA" --title "Woodshed $TAG" --notes-file notes.md --repo "$REPO"
+          # a plain vX.Y.Z is a full release, shown as Latest; vX.Y.Z-anything is a pre-release
+          pre=""; case "$TAG" in *-*) pre="--prerelease" ;; esac
+          gh release create "$TAG" dist/* $pre --latest=$([ -z "$pre" ] && echo true || echo false) --target "$SHA" --title "Woodshed ${TAG#v}" --notes-file notes.md --repo "$REPO"

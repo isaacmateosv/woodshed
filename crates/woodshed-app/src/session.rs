@@ -75,6 +75,8 @@ pub enum Msg {
     SepProgress(usize, usize),
     Separated(Result<Vec<[Arc<[f32]>; 2]>>),
     Scored(Result<Score>),
+    /// the answer to an update check; `true` when the user asked for it
+    Update(Result<Option<crate::update::Update>, String>, bool),
 }
 
 pub type Tx = Sender<Msg>;
@@ -207,6 +209,14 @@ pub fn model_store() -> Result<ModelStore> {
     }
     let dirs = directories::ProjectDirs::from("", "", "Woodshed").context("no home folder to keep models in")?;
     Ok(ModelStore::new(dirs.data_dir().join("models")))
+}
+
+/// Asks GitHub for a newer release, off the UI thread.
+pub fn check_update(manual: bool, tx: Tx, wake: Wake) {
+    std::thread::spawn(move || {
+        let _ = tx.send(Msg::Update(crate::update::check(), manual));
+        wake();
+    });
 }
 
 /// The folders Woodshed writes to on its own: settings, and the downloaded models.

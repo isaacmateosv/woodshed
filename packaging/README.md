@@ -10,6 +10,14 @@ How Woodshed becomes something a musician can install. The `release` workflow do
 
 The configuration is in `crates/woodshed-app/Cargo.toml` under `[package.metadata.packager]`. The icon is drawn by `tools/icon/make_icon.py`; `crates/woodshed-app/build.rs` puts it inside the Windows .exe.
 
+## Releasing a new version
+
+1. Raise `version` in the root `Cargo.toml` (for example to `0.2.0`), then run `cargo check` so `Cargo.lock` follows, and push.
+2. Actions > **release** > Run workflow, with the tag `v0.2.0`. The workflow refuses a tag that does not match the version, because the app compares the two to decide whether to offer an update.
+3. A plain `vX.Y.Z` becomes the **Latest** release; `vX.Y.Z-beta.1` and the like become pre-releases, which the app never offers.
+
+File names carry no version, so the README's download buttons (`releases/latest/download/NAME`) and the app's **Update** button always fetch the newest one. Keep the names in the workflow and in `crates/woodshed-app/src/update.rs` in step.
+
 ## Things that must stay true
 
 - **macOS microphone text.** `macos/Info.plist` adds `NSMicrophoneUsageDescription`. Without it, macOS refuses audio input without asking. The workflow fails if it is missing from the bundle.

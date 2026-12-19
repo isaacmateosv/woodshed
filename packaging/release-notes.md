@@ -4,14 +4,14 @@
 
 | Your computer | Download | Then |
 |---|---|---|
-| **Windows** 10 or 11 | `Woodshed-{{TAG}}-windows-x64-setup.exe` | Open it and follow the steps. No administrator password needed. Woodshed appears in the Start menu. |
-| **Mac** (Apple silicon or Intel), macOS 11 or later | `Woodshed-{{TAG}}-macos.dmg` | Open it and drag **Woodshed** onto **Applications**. |
-| **Ubuntu, Debian, Mint, Pop!_OS** | `woodshed-{{TAG}}-linux-x86_64.deb` | Double-click it to install with your software centre. |
-| **Other Linux** | `Woodshed-{{TAG}}-linux-x86_64.AppImage` | Make it executable (right-click, Properties, Permissions), then double-click it. |
+| **Windows** 10 or 11 | [`Woodshed-windows-x64-setup.exe`](https://github.com/{{REPO}}/releases/download/{{TAG}}/Woodshed-windows-x64-setup.exe) | Open it and follow the steps. No administrator password needed. Woodshed appears in the Start menu. |
+| **Mac** (Apple silicon or Intel), macOS 11 or later | [`Woodshed-macos.dmg`](https://github.com/{{REPO}}/releases/download/{{TAG}}/Woodshed-macos.dmg) | Open it and drag **Woodshed** onto **Applications**. |
+| **Ubuntu, Debian, Mint, Pop!_OS** | [`woodshed-linux-amd64.deb`](https://github.com/{{REPO}}/releases/download/{{TAG}}/woodshed-linux-amd64.deb) | Double-click it to install with your software centre. |
+| **Other Linux** | [`Woodshed-linux-x86_64.AppImage`](https://github.com/{{REPO}}/releases/download/{{TAG}}/Woodshed-linux-x86_64.AppImage) | Make it executable (right-click, Properties, Permissions), then double-click it. |
 
 ### The first time you open it
 
-This preview is not yet signed with paid publisher certificates, so your system asks once whether you trust it:
+Woodshed is free and not signed with paid publisher certificates, so your system asks whether you trust it the first time you open each new version:
 
 - **Windows:** if a blue "Windows protected your PC" box appears, choose **More info**, then **Run anyway**.
 - **Mac:** if macOS says it cannot check the app for malicious software, open **System Settings > Privacy & Security**, scroll down and choose **Open Anyway** next to Woodshed. You only do this once.
@@ -20,6 +20,10 @@ This preview is not yet signed with paid publisher certificates, so your system 
 ### Before your first play-along
 
 Open **Settings** and press **Measure** next to Latency. Woodshed plays ten clicks and measures the delay of your sound card, so it never marks you late for your equipment. With an audio interface and headphones, strum muted strings on each click; with a microphone, just let it listen.
+
+### Updates
+
+Woodshed can tell you when a new version is out (it asks on first start; change it in Settings > Updates). Its **Download** button fetches the right file for your system. Install it over the old one: your settings and downloaded models are kept.
 
 ### Removing it
 

@@ -6,6 +6,7 @@ use crate::draw::{self, ACCENT, Dot, DotKind, GOOD, WARN};
 use crate::engine::{Cmd, PlaySpec, Source, Sources};
 use crate::live;
 use crate::session::{self, Msg, PARTS, STEMS, Study, Track, Tx, part_label, stem_of};
+use crate::update::{self, Update};
 use eframe::egui::{self, Align, Color32, Key, Layout, RichText, Ui};
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
@@ -109,6 +110,13 @@ pub struct App {
     calib: Option<Calib>,
     calib_result: Option<Result<Measured, String>>,
     show_calib: bool,
+    /// None until the user has said whether Woodshed may look for new versions
+    check_updates: Option<bool>,
+    update: Option<Update>,
+    /// the outcome of the last check the user started by hand
+    update_status: Option<String>,
+    checking: bool,
+    show_update: bool,
     /// bytes in Woodshed's own folders, counted when Settings opens
     data_size: u64,
     confirm_remove: bool,
@@ -175,6 +183,11 @@ impl App {
             calib_result: None,
             show_calib: false,
             nudged: false,
+            check_updates: None,
+            update: None,
+            update_status: None,
+            checking: false,
+            show_update: false,
             data_size: 0,
             confirm_remove: false,
             toast: None,
@@ -185,6 +198,9 @@ impl App {
         };
         app.load_prefs();
         app.open_output();
+        if app.check_updates == Some(true) {
+            app.start_update_check(false);
+        }
         // "Open with Woodshed", or `woodshed-app song.mp3`
         if let Some(p) = std::env::args_os().nth(1).map(PathBuf::from).filter(|p| p.is_file()) {
             app.load_path(p);
@@ -206,6 +222,7 @@ impl App {
             self.latency_ms = (l as f32).clamp(0.0, 400.0);
         }
         self.latency_measured = b("latencyMeasured").unwrap_or(false);
+        self.check_updates = b("checkUpdates");
         self.player_view = b("playerView").unwrap_or(false);
         self.count_in = b("countIn").unwrap_or(true);
         self.metronome = b("metronome").unwrap_or(false);
@@ -216,7 +233,7 @@ impl App {
     fn save_prefs(&self) {
         let Some(p) = prefs_path() else { return };
         let v = serde_json::json!({
-            "speed": self.speed, "latencyMs": self.latency_ms, "latencyMeasured": self.latency_measured, "playerView": self.player_view,
+            "speed": self.speed, "latencyMs": self.latency_ms, "latencyMeasured": self.latency_measured, "checkUpdates": self.check_updates, "playerView": self.player_view,
             "countIn": self.count_in, "metronome": self.metronome, "output": self.out_name, "input": self.in_name,
         });
         if let Some(d) = p.parent() {
@@ -399,6 +416,21 @@ impl App {
                 self.push_sources(false);
                 self.say("Separated. Each part is analysed again from its own stem.");
                 self.analyse_all();
+            }
+            Msg::Update(r, manual) => {
+                self.checking = false;
+                match r {
+                    Ok(Some(u)) => {
+                        self.update_status = Some(format!("Woodshed {} is out.", u.version));
+                        if manual {
+                            self.show_update = true;
+                        }
+                        self.update = Some(u);
+                    }
+                    Ok(None) => self.update_status = Some(format!("You have the latest version ({}).", update::CURRENT)),
+                    // a background check that fails stays quiet; one the user asked for says why
+                    Err(e) => self.update_status = manual.then_some(e),
+                }
             }
             Msg::Scored(r) => {
                 self.scoring = false;
@@ -602,6 +634,49 @@ impl App {
             self.nudged = true;
             self.say("Tip: measure your latency once (Settings, then Measure) so your timing is judged fairly.");
         }
+    }
+
+    // ---------------------------------------------------------------- updates
+
+    fn start_update_check(&mut self, manual: bool) {
+        if self.checking {
+            return;
+        }
+        self.checking = true;
+        self.update_status = None;
+        session::check_update(manual, self.tx.clone(), self.wake.clone());
+    }
+
+    fn set_check_updates(&mut self, on: bool) {
+        self.check_updates = Some(on);
+        self.save_prefs();
+        if on {
+            self.start_update_check(false);
+        }
+    }
+
+    fn update_window(&mut self, ui: &mut Ui) {
+        let Some(u) = self.update.clone() else { return };
+        ui.set_max_width(420.0);
+        ui.label(RichText::new(format!("Woodshed {} is out", u.version)).size(20.0).strong());
+        ui.label(format!("You have {}. Your settings, latency and downloaded models stay as they are.", update::CURRENT));
+        ui.add_space(6.0);
+        ui.label(match std::env::consts::OS {
+            "windows" => "Download the installer and open it: it replaces this version. Close Woodshed first.",
+            "macos" => "Download the disk image, open it and drag Woodshed onto Applications, choosing Replace. Close Woodshed first.",
+            _ if std::env::var_os("APPIMAGE").is_some() => "Download the new AppImage, make it executable, and use it instead of this one.",
+            _ => "Download the package and open it with your software centre: it updates this one.",
+        });
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            let target = u.download.clone().unwrap_or_else(|| u.page.clone());
+            if ui.add(egui::Button::new(RichText::new("Download").strong()).fill(ACCENT)).on_hover_text(&target).clicked() {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(target));
+            }
+            if ui.button("What's new").clicked() {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(u.page.clone()));
+            }
+        });
     }
 
     // ---------------------------------------------------------------- latency calibration
@@ -992,6 +1067,14 @@ impl App {
                 if ui.button("Shortcuts").on_hover_text("? or F1").clicked() {
                     self.show_keys = true;
                 }
+                if let Some(u) = &self.update
+                    && ui
+                        .add(egui::Button::new(format!("Update to {}", u.version)).fill(ACCENT))
+                        .on_hover_text("A new version of Woodshed is out")
+                        .clicked()
+                {
+                    self.show_update = true;
+                }
                 self.stem_button(ui);
             });
         });
@@ -1085,6 +1168,21 @@ impl App {
             if let Some(e) = &self.out_err {
                 ui.add_space(12.0);
                 ui.colored_label(WARN, format!("No sound output: {e}. Choose one in Settings."));
+            }
+            if self.check_updates.is_none() {
+                ui.add_space(24.0);
+                ui.group(|ui| {
+                    ui.label(RichText::new("Tell you when a new version is out?").strong());
+                    ui.label(RichText::new("When Woodshed starts, it asks GitHub for the latest version number. Nothing about you or your music is sent. You can change this in Settings.").weak());
+                    ui.horizontal(|ui| {
+                        if ui.add(egui::Button::new("Yes, check for updates").fill(ACCENT)).clicked() {
+                            self.set_check_updates(true);
+                        }
+                        if ui.button("No thanks").clicked() {
+                            self.set_check_updates(false);
+                        }
+                    });
+                });
             }
         });
     }
@@ -1568,6 +1666,9 @@ impl App {
         let mut open = self.show_settings;
         egui::Window::new("Settings").open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| self.settings(ui));
         self.show_settings = open;
+        let mut upd = self.show_update;
+        egui::Window::new("Update").open(&mut upd).collapsible(false).resizable(false).show(ctx, |ui| self.update_window(ui));
+        self.show_update = upd && self.update.is_some();
         let mut calib_open = self.show_calib;
         egui::Window::new("Measure your latency")
             .open(&mut calib_open)
@@ -1666,8 +1767,32 @@ impl App {
         ui.add_space(10.0);
         ui.label(RichText::new("Privacy").strong());
         ui.label(
-            "Tracks, takes and analyses never leave this computer. The only download is the separation model, and only after you agree.",
+            "Tracks, takes and analyses never leave this computer. Woodshed goes online only to download the separation model after you agree, and to check for updates if you allow it.",
         );
+        ui.add_space(10.0);
+        ui.label(RichText::new("Updates").strong());
+        let mut auto = self.check_updates == Some(true);
+        if ui
+            .checkbox(&mut auto, "Check for a new version when Woodshed starts")
+            .on_hover_text("One request to GitHub for the latest version number. Nothing about you or your music is sent.")
+            .changed()
+        {
+            self.set_check_updates(auto);
+        }
+        ui.horizontal(|ui| {
+            ui.label(format!("This is version {}.", update::CURRENT));
+            if self.checking {
+                ui.spinner();
+            } else if ui.button("Check now").clicked() {
+                self.start_update_check(true);
+            }
+            if self.update.is_some() && ui.button("Download…").clicked() {
+                self.show_update = true;
+            }
+        });
+        if let Some(st) = &self.update_status {
+            ui.label(RichText::new(st).weak());
+        }
         ui.add_space(10.0);
         ui.label(RichText::new("Your data").strong());
         let dirs = session::own_dirs();
