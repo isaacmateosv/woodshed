@@ -150,4 +150,32 @@ Those combine into a 0–100 score and a grade. Woodshed picks the single most u
 
 The rhythm part is scored differently: chroma matching per chord, plus strum timing against the grid.
 
-A short latency calibration, a click and a play-back loop, removes the delay of the audio interface before any timing is graded.
+The delay of the audio interface (output plus input) is set once in the desktop app's Settings, or with `--latency` on the command line, and is removed before any timing is graded.
+
+## The desktop app (`woodshed-app`)
+
+The app is an egui window around the same core. Decoding, analysis, separation and scoring run on worker threads and report back over a channel, so the window never blocks. All three parts are analysed as soon as a track opens; switching parts is instant.
+
+### Playback engine (`engine.rs`)
+
+- **One clock.** The audio callback owns playback. It renders at 44.1 kHz, and the UI only sends commands (play, stop, gains, click) over a lock-free channel and reads the position from atomics. A linear resampler adapts to the device's own rate.
+- **Sources, not a premixed buffer.** The mix (or the four stems) and the synth guide are cut at the same positions and summed in the callback. A gain change, such as *Focus* or a stem slider, is heard within one buffer, with no re-render. Old buffers are passed back to the UI thread to be freed, so the callback never deallocates.
+- **Count-in and click.** Clicks are scheduled in song time from the beat grid, with an accent on the downbeat, and stretched along with the music.
+
+### Slower without lower (`stretch.rs`)
+
+Slowing down uses WSOLA (waveform-similarity overlap-add): 2048-sample Hann windows with a 1024 hop. Each window is taken from where its waveform best continues the last one, within ±512 samples. The search runs first on a 4× decimated signal, then refines at full rate, so it fits the real-time budget. Pitch is unchanged. The tests check 82 Hz, 220 Hz and 659 Hz tones at half speed, and that the level stays steady.
+
+### Play along and score
+
+1. **Arm.** *Play along and score* opens the input device and waits for its first block. Only then does playback start. Inputs can take a second or more to wake, and starting the music first would lose the opening notes.
+2. **Count in.** The take's time zero is the first count-in click, in song time. That is what `TakeSetup::take_start` records, together with the region, the speed and the latency.
+3. **Listen.** While you play, each input block goes through YIN pitch detection (38–1400 Hz). The live row shows the note you should play, its string and fret, and the note you are playing: ✓, octave or ✗.
+4. **Score.** When the region ends, the take goes to `woodshed-core`'s `transcribe_take` and `score_take`: the same code as `woodshed score`, so the app and the command line always agree. A take that is too short or silent is rejected with a reason rather than given a grade.
+
+If no audio arrives within 3 seconds, the app says whether the input or the output is at fault instead of waiting.
+
+### Text and fonts
+
+egui's built-in fonts have no ♭, ♯ or ✓. The app adds DejaVu Sans as a fallback font, so note names render correctly on every system.
+

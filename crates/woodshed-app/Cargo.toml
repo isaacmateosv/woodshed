@@ -1,12 +1,26 @@
 [package]
 name = "woodshed-app"
+description = "Woodshed desktop app: learn a part, play along, get scored, all on this device"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
 
+[[bin]]
+name = "woodshed-app"
+path = "src/main.rs"
+
 [dependencies]
+anyhow = "1.0.105"
+cpal = "0.18.2"
+directories = "6.0.0"
+eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "default_fonts", "glow", "wayland", "x11"] }
+rfd = "0.18.0"
+serde_json = "1.0.157"
+woodshed-audio = { version = "0.1.0", path = "../woodshed-audio" }
+woodshed-core = { version = "0.1.0", path = "../woodshed-core" }
+woodshed-stems = { version = "0.1.0", path = "../woodshed-stems" }
 
 [lints]
 workspace = true

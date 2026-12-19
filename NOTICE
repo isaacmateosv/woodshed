@@ -5,3 +5,8 @@ Third-party models (not part of this repository's source, and not covered by its
   Copyright (c) Meta Platforms, Inc. and affiliates, MIT licence; see tools/models/LICENSE-htdemucs.
 - onnxruntime, downloaded from Microsoft's releases at the user's request, Copyright (c)
   Microsoft Corporation, MIT licence.
+
+Bundled font (not covered by this repository's licence):
+- crates/woodshed-app/assets/DejaVuSans.ttf, DejaVu Sans 2.37, unmodified. Bitstream Vera
+  Fonts Copyright (c) 2003 Bitstream, Inc.; DejaVu changes are in the public domain.
+  Licence: crates/woodshed-app/assets/LICENSE-DejaVu.

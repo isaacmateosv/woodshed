@@ -34,21 +34,32 @@ This repository is the native Rust rewrite of a working web prototype, which liv
 | Analysis engine (`woodshed-core`) | **Done.** On the golden tracks, its output matches the prototype value for value. |
 | Teaching layer: theory, fretboard fingering, chord shapes, lessons | **Done.** All six golden lessons match the prototype word for word. |
 | Built-in example tracks (original material, no song is quoted) | **Done.** The synthesised audio matches the prototype sample for sample. |
-| Play-along scoring | **Done** for recorded takes: notes aligned by dynamic programming, verdict per note, timing in ms, latency compensation, one tip. Live scoring comes with the desktop app. |
+| Play-along scoring | **Done**: notes aligned by dynamic programming, verdict per note, timing in ms, latency compensation, one tip. Works on recorded takes (CLI) and live in the desktop app. |
 | Command-line tool (`woodshed`) | **Done**: `analyse`, `lesson`, `score`, `example` |
 | Audio decoding (WAV, FLAC, MP3, AAC/M4A, ALAC, Ogg) | **Done**, with size and duration caps |
 | On-device stem separation (`woodshed-stems`) | **Done**: Hybrid Transformer Demucs gives drums, bass, guitars and keys, and vocals in one pass, plus a backing track without your part. On a dense test mix it scores 11.9 dB (bass) and 14.9 dB (guitars and keys), against 8.6 and 3.2 for the MDX-Net fallback. Matches PyTorch's own output to about 80 dB, in about half the track's length on 4 cores. |
 | Hearing your part (web lab) | **Done.** *Focus* brings the studied part forward in the recording, with an EQ shaped for solo, rhythm or bass. A synced *synth guide* can double the part over the recording, and a Mix panel (key X) sets all three levels. The synth voices have a doubled string, an amp, a speaker cabinet and a small room. The recording stays the default sound. |
 | Player's-eye fretboard (web lab) | **Done.** The neck as you see it looking down at your own guitar: real fret spacing in true perspective, the low string nearest you. Switch with V or the *Diagram / Player's eye* control; Stage view follows the same choice. |
 | Focus mix with real stems (`woodshed separate`) | **Done.** Writes the track with the chosen stem 9 dB forward (`--focus` sets the amount), next to the stem and the backing. |
-| Desktop app with live play-along | In progress |
+| Desktop app (`woodshed-app`) | **Done.** Open a track (or drop it on the window) and all three parts are decoded. Lesson, tab and fretboard (diagram or player's eye) for each part. Loop a phrase or the whole track at 40–100% speed with the pitch kept, with a count-in and a click. Separate the stems on the device, then mix them, or bring your part forward with one click. *Play along and score* counts you in, listens through your input, shows the note you are playing next to the note you should play, and grades the take. |
+| Piano and keys | Not yet. HTDemucs puts keys in the same stem as guitars, and a keyboard part needs polyphonic transcription and a different teaching layer (voicings, hands), not guitar strings and frets. It is the next big piece. |
 
 ## Try it
 
-You need [Rust](https://rustup.rs) 1.92 or newer.
+You need [Rust](https://rustup.rs) 1.92 or newer. On Linux, also the ALSA and keyboard headers: `sudo apt install libasound2-dev libxkbcommon-dev`.
+
+**The desktop app** is the easiest way in:
 
 ```sh
 git clone https://github.com/isaacmateosv/woodshed && cd woodshed
+cargo run -p woodshed-app --release                  # or: … --release -- song.mp3
+```
+
+Start with a built-in example, or open your own track (Ctrl+O, or drop it on the window). Pick Lead, Rhythm or Bass (keys 1, 2, 3). Space plays the phrase; ← and → move between phrases; − and + change the speed. *Play along and score* (R) counts you in and listens. Plug your guitar in through an audio interface, or use a microphone with headphones on. Set your interface's latency in Settings, then press ? to see all the shortcuts.
+
+**The command-line tool** does the same work in scripts:
+
+```sh
 cargo install --path crates/woodshed-cli     # installs the `woodshed` command
 
 # No guitar needed for a first look: each built-in example comes with a "student" take
@@ -75,10 +86,10 @@ woodshed models                                        # see what is installed
 
 ```mermaid
 flowchart LR
-    app["woodshed-app<br/><i>desktop UI (egui)</i>"]
+    app["woodshed-app<br/><i>desktop UI (egui) · playback engine<br/>time-stretch · live pitch</i>"]
     cli["woodshed-cli<br/><i>analyse · separate · score</i>"]
     core["woodshed-core<br/><i>analysis · lessons · scoring</i><br/>pure and deterministic"]
-    audio["woodshed-audio<br/><i>decode · resample · time-stretch · devices</i>"]
+    audio["woodshed-audio<br/><i>decode · resample · WAV</i>"]
     stems["woodshed-stems<br/><i>HTDemucs (onnxruntime) · MDX-Net (tract)</i>"]
     app --> core & audio & stems
     cli --> core & audio & stems
@@ -104,7 +115,7 @@ Details are in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). The threat model 
 
 ## Building
 
-You need Rust 1.88 or newer. On Linux you also need the ALSA headers: `libasound2-dev` on Debian or Ubuntu.
+You need Rust 1.92 or newer. On Linux you also need the ALSA and windowing headers: `libasound2-dev libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev` on Debian or Ubuntu.
 
 ```sh
 cargo test --workspace          # engine, parity and lesson tests

@@ -31,6 +31,12 @@ confidence-threshold = 0.9
 # the list anticipates the audio, inference and GUI stacks
 unused-allowed-license = "allow"
 
+# egui's bundled default fonts (Hack, Noto Emoji, Ubuntu-Light, emoji-icon-font) are font licences:
+# they cover the font files only, so they are allowed for that one crate and nowhere else
+[[licenses.exceptions]]
+crate = "epaint_default_fonts"
+allow = ["OFL-1.1", "Ubuntu-font-1.0"]
+
 [licenses.private]
 ignore = true
 
