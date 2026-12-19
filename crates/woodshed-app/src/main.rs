@@ -4,6 +4,7 @@
 
 mod app;
 mod audio_io;
+mod calib;
 mod draw;
 mod engine;
 mod live;
@@ -16,7 +17,8 @@ fn main() -> eframe::Result {
             .with_title("Woodshed")
             .with_inner_size([1180.0, 820.0])
             .with_min_inner_size([760.0, 560.0])
-            .with_drag_and_drop(true),
+            .with_drag_and_drop(true)
+            .with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon/256x256.png")).unwrap_or_default()),
         ..Default::default()
     };
     eframe::run_native("Woodshed", options, Box::new(|cc| Ok(Box::new(app::App::new(cc)))))

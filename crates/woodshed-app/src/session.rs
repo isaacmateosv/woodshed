@@ -3,7 +3,7 @@
 //! [`Msg`]s; nothing here touches the UI.
 use crate::engine::SR;
 use anyhow::{Context, Result, anyhow, bail};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::Sender;
 use woodshed_audio::{Audio, Limits, analysis_samples, decode_file};
@@ -207,6 +207,41 @@ pub fn model_store() -> Result<ModelStore> {
     }
     let dirs = directories::ProjectDirs::from("", "", "Woodshed").context("no home folder to keep models in")?;
     Ok(ModelStore::new(dirs.data_dir().join("models")))
+}
+
+/// The folders Woodshed writes to on its own: settings, and the downloaded models.
+/// (A models folder chosen with `WOODSHED_MODELS` belongs to the user and is not listed.)
+pub fn own_dirs() -> Vec<PathBuf> {
+    let Some(d) = directories::ProjectDirs::from("", "", "Woodshed") else { return vec![] };
+    let mut v = vec![d.config_dir().to_path_buf(), d.data_dir().to_path_buf()];
+    v.dedup();
+    // never anything but a folder named for the app
+    v.retain(|p| p.components().any(|c| c.as_os_str().eq_ignore_ascii_case("woodshed")));
+    v
+}
+
+/// Bytes under `p` (0 when it does not exist).
+pub fn dir_size(p: &Path) -> u64 {
+    let Ok(rd) = std::fs::read_dir(p) else { return 0 };
+    rd.flatten()
+        .map(|e| match e.file_type() {
+            Ok(t) if t.is_dir() => dir_size(&e.path()),
+            Ok(t) if t.is_file() => e.metadata().map_or(0, |m| m.len()),
+            _ => 0, // links are not followed
+        })
+        .sum()
+}
+
+/// Deletes Woodshed's own folders. Returns how many bytes were freed.
+pub fn remove_own_data() -> Result<u64> {
+    let mut freed = 0;
+    for d in own_dirs() {
+        if d.exists() {
+            freed += dir_size(&d);
+            std::fs::remove_dir_all(&d).with_context(|| format!("could not remove {}", d.display()))?;
+        }
+    }
+    Ok(freed)
 }
 
 /// What separation still needs to download: (file, bytes, url, what it is). Empty when ready.

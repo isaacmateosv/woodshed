@@ -1,6 +1,7 @@
 //! The window: pick a part, learn it phrase by phrase, loop it slower, hear it brought forward,
 //! then play along and get scored. Everything runs on this computer.
 use crate::audio_io::{self, Input, Output};
+use crate::calib::{self, Measured};
 use crate::draw::{self, ACCENT, Dot, DotKind, GOOD, WARN};
 use crate::engine::{Cmd, PlaySpec, Source, Sources};
 use crate::live;
@@ -55,6 +56,17 @@ struct Take {
     part: Part,
 }
 
+/// A latency measurement in progress: recorded and started exactly like a take.
+struct Calib {
+    armed: bool,
+    seen_playing: bool,
+    asked: Instant,
+    /// when the clicks stopped: the input still has the last echo in flight
+    ended: Option<Instant>,
+    buf: Vec<f32>,
+    rate: u32,
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Labels {
     Degrees,
@@ -92,6 +104,16 @@ pub struct App {
     scoring: bool,
     score: Option<(Part, Score)>,
     latency_ms: f32,
+    /// the latency came from a measurement, not a guess
+    latency_measured: bool,
+    calib: Option<Calib>,
+    calib_result: Option<Result<Measured, String>>,
+    show_calib: bool,
+    /// bytes in Woodshed's own folders, counted when Settings opens
+    data_size: u64,
+    confirm_remove: bool,
+    /// the "measure your latency" tip was shown this session
+    nudged: bool,
     toast: Option<(String, Instant)>,
     show_settings: bool,
     show_keys: bool,
@@ -148,6 +170,13 @@ impl App {
             scoring: false,
             score: None,
             latency_ms: 0.0,
+            latency_measured: false,
+            calib: None,
+            calib_result: None,
+            show_calib: false,
+            nudged: false,
+            data_size: 0,
+            confirm_remove: false,
             toast: None,
             show_settings: false,
             show_keys: false,
@@ -176,6 +205,7 @@ impl App {
         if let Some(l) = f("latencyMs") {
             self.latency_ms = (l as f32).clamp(0.0, 400.0);
         }
+        self.latency_measured = b("latencyMeasured").unwrap_or(false);
         self.player_view = b("playerView").unwrap_or(false);
         self.count_in = b("countIn").unwrap_or(true);
         self.metronome = b("metronome").unwrap_or(false);
@@ -186,7 +216,7 @@ impl App {
     fn save_prefs(&self) {
         let Some(p) = prefs_path() else { return };
         let v = serde_json::json!({
-            "speed": self.speed, "latencyMs": self.latency_ms, "playerView": self.player_view,
+            "speed": self.speed, "latencyMs": self.latency_ms, "latencyMeasured": self.latency_measured, "playerView": self.player_view,
             "countIn": self.count_in, "metronome": self.metronome, "output": self.out_name, "input": self.in_name,
         });
         if let Some(d) = p.parent() {
@@ -541,6 +571,9 @@ impl App {
     // ---------------------------------------------------------------- play along
 
     fn start_take(&mut self) {
+        if self.calib.is_some() {
+            return;
+        }
         if self.study().is_none() {
             self.say("Wait for the analysis of this part to finish.");
             return;
@@ -565,6 +598,127 @@ impl App {
             part: self.part,
         });
         self.score = None;
+        if !self.latency_measured && !self.nudged {
+            self.nudged = true;
+            self.say("Tip: measure your latency once (Settings, then Measure) so your timing is judged fairly.");
+        }
+    }
+
+    // ---------------------------------------------------------------- latency calibration
+
+    fn start_calib(&mut self) {
+        if self.take.is_some() {
+            return;
+        }
+        if self.out.is_none() {
+            self.calib_result = Some(Err("No sound output. Pick one in Settings first.".into()));
+            return;
+        }
+        self.stop();
+        if !self.open_input() {
+            self.calib_result = Some(Err(self.in_err.clone().unwrap_or_else(|| "The input did not open.".into())));
+            return;
+        }
+        if let Some(i) = &self.input {
+            while i.rx.try_recv().is_ok() {}
+        }
+        self.calib_result = None;
+        self.calib =
+            Some(Calib { armed: false, seen_playing: false, asked: Instant::now(), ended: None, buf: Vec::new(), rate: self.live_rate });
+    }
+
+    fn cancel_calib(&mut self) {
+        if self.calib.take().is_some() {
+            self.stop();
+            self.close_input();
+        }
+    }
+
+    /// Runs every frame while a measurement is under way.
+    fn tick_calib(&mut self) {
+        let playing = self.playing();
+        let Some(c) = &mut self.calib else { return };
+        if playing {
+            c.seen_playing = true;
+        } else if c.seen_playing {
+            let ended = *c.ended.get_or_insert_with(Instant::now);
+            // the last click's echo is still on its way through the input
+            if ended.elapsed() > Duration::from_millis(450) {
+                let c = self.calib.take().expect("checked above");
+                self.close_input();
+                self.calib_result = Some(calib::measure(&c.buf, c.rate, &calib::click_times()));
+            }
+        } else if c.asked.elapsed() > Duration::from_secs(3) {
+            let armed = c.armed;
+            self.cancel_calib();
+            self.calib_result = Some(Err(if armed {
+                "The clicks did not start. Check the sound output in Settings.".into()
+            } else {
+                "No sound is coming in from the input. Check the input in Settings, and on macOS allow microphone access.".into()
+            }));
+        }
+    }
+
+    fn calib_window(&mut self, ui: &mut Ui) {
+        ui.set_max_width(440.0);
+        ui.label("Every audio setup adds a small delay between the song you hear and the notes you play into it. Woodshed measures it once, so it never marks you late for your sound card.");
+        ui.add_space(6.0);
+        ui.label(RichText::new("It plays 10 clicks and listens. Choose what fits your setup:").strong());
+        ui.label("•  Microphone (laptop, webcam or a mic in the room): turn the speakers up and stay quiet. Woodshed hears the clicks itself. This is the most exact.");
+        ui.label("•  Guitar or bass into an audio interface, with headphones: strum muted strings exactly on each click.");
+        ui.add_space(8.0);
+        if let Some(c) = &self.calib {
+            let t = c.asked.elapsed().as_secs_f64();
+            let n = if c.armed { calib::click_times().iter().filter(|&&x| x <= t).count() } else { 0 };
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(if c.armed { format!("Listening: click {n} of {}", calib::CLICKS) } else { "Opening the input…".into() });
+                let (rect, _) = ui.allocate_exact_size(egui::vec2(90.0, 8.0), egui::Sense::hover());
+                ui.painter().rect_filled(rect, 3.0, ui.visuals().faint_bg_color);
+                let mut lv = rect;
+                lv.set_width(rect.width() * (self.level * 6.0).min(1.0));
+                ui.painter().rect_filled(lv, 3.0, GOOD);
+            });
+            if ui.button("Cancel").clicked() {
+                self.cancel_calib();
+            }
+            return;
+        }
+        match self.calib_result.clone() {
+            None => {
+                if ui.add(egui::Button::new(RichText::new("Start").strong()).fill(ACCENT)).clicked() {
+                    self.start_calib();
+                }
+            }
+            Some(Ok(m)) => {
+                ui.label(RichText::new(format!("Your delay: {} ms", m.ms)).size(20.0).strong());
+                ui.label(if m.played {
+                    format!("Measured from your strums ({} of {} heard, ±{:.0} ms). This includes your own feel: if you tend to play ahead of the beat, the number comes out lower. A microphone measurement is exact.", m.heard, calib::CLICKS, m.spread_ms)
+                } else {
+                    format!("Measured from the clicks themselves ({} of {} heard, steady to {:.1} ms).", m.heard, calib::CLICKS, m.spread_ms)
+                });
+                ui.label(RichText::new(format!("Now set to {:.0} ms.", self.latency_ms)).weak());
+                ui.horizontal(|ui| {
+                    if ui.add(egui::Button::new(RichText::new(format!("Use {} ms", m.ms)).strong()).fill(ACCENT)).clicked() {
+                        self.latency_ms = m.ms as f32;
+                        self.latency_measured = true;
+                        self.save_prefs();
+                        self.calib_result = None;
+                        self.show_calib = false;
+                        self.say(&format!("Latency set to {} ms.", m.ms));
+                    }
+                    if ui.button("Measure again").clicked() {
+                        self.start_calib();
+                    }
+                });
+            }
+            Some(Err(e)) => {
+                ui.colored_label(WARN, e);
+                if ui.button("Try again").clicked() {
+                    self.start_calib();
+                }
+            }
+        }
     }
 
     fn finish_take(&mut self) {
@@ -585,10 +739,20 @@ impl App {
         let Some(i) = &self.input else { return };
         let mut got = false;
         let mut go = false;
+        let mut calib_go = false;
         while let Ok(chunk) = i.rx.try_recv() {
             got = true;
             let rms = (chunk.iter().map(|v| v * v).sum::<f32>() / chunk.len().max(1) as f32).sqrt();
             self.level = self.level.max(rms.min(1.0));
+            if let Some(c) = &mut self.calib {
+                if c.armed {
+                    c.buf.extend_from_slice(&chunk);
+                } else {
+                    c.armed = true;
+                    c.asked = Instant::now();
+                    calib_go = true;
+                }
+            }
             if let Some(t) = &mut self.take {
                 if t.armed {
                     t.buf.extend_from_slice(&chunk);
@@ -610,6 +774,12 @@ impl App {
         }
         if go {
             self.play_region(true);
+        }
+        if calib_go {
+            self.cmd(Cmd::Clicks {
+                at: calib::click_times(),
+                tail: calib::duration() - calib::click_times().last().copied().unwrap_or(0.0),
+            });
         }
     }
 
@@ -724,6 +894,7 @@ impl eframe::App for App {
             while o.trash.try_recv().is_ok() {}
         }
         self.pump_input();
+        self.tick_calib();
         // a take ends when its one pass ends
         let playing = self.playing();
         if let Some(t) = &mut self.take {
@@ -748,7 +919,12 @@ impl eframe::App for App {
             self.load_path(p);
         }
         self.keys(ctx);
-        if self.playing() || self.input.is_some() || self.scoring || matches!(self.sep, Sep::Running(..) | Sep::Installing(..)) {
+        if self.playing()
+            || self.input.is_some()
+            || self.calib.is_some()
+            || self.scoring
+            || matches!(self.sep, Sep::Running(..) | Sep::Installing(..))
+        {
             ctx.request_repaint_after(Duration::from_millis(16));
         }
     }
@@ -810,6 +986,8 @@ impl App {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.button("Settings").clicked() {
                     self.show_settings = true;
+                    self.data_size = session::own_dirs().iter().map(|d| session::dir_size(d)).sum();
+                    self.confirm_remove = false;
                 }
                 if ui.button("Shortcuts").on_hover_text("? or F1").clicked() {
                     self.show_keys = true;
@@ -1275,7 +1453,7 @@ impl App {
     }
 
     fn live_row(&mut self, ui: &mut Ui) {
-        if self.input.is_none() && self.score.is_none() && !self.scoring {
+        if self.calib.is_some() || (self.input.is_none() && self.score.is_none() && !self.scoring) {
             return;
         }
         ui.horizontal_wrapped(|ui| {
@@ -1390,6 +1568,18 @@ impl App {
         let mut open = self.show_settings;
         egui::Window::new("Settings").open(&mut open).collapsible(false).resizable(false).show(ctx, |ui| self.settings(ui));
         self.show_settings = open;
+        let mut calib_open = self.show_calib;
+        egui::Window::new("Measure your latency")
+            .open(&mut calib_open)
+            .collapsible(false)
+            .resizable(false)
+            .show(ctx, |ui| self.calib_window(ui));
+        if !calib_open {
+            // closed with ×: stop any measurement under way
+            self.cancel_calib();
+        }
+        // "Use" closes the window from inside, so both must still agree it is open
+        self.show_calib &= calib_open;
         let mut keys = self.show_keys;
         egui::Window::new("Shortcuts").open(&mut keys).collapsible(false).resizable(false).show(ctx, |ui| {
             egui::Grid::new("keys").spacing([18.0, 6.0]).show(ui, |ui| {
@@ -1455,19 +1645,76 @@ impl App {
             ui.colored_label(WARN, e);
         }
         ui.add_space(6.0);
-        if ui.add(egui::Slider::new(&mut self.latency_ms, 0.0..=300.0).suffix(" ms").text("Latency")).changed() {
-            self.save_prefs();
-        }
-        ui.label(RichText::new("If every note of a good take scores late, raise this until the timing reads about 0 ms. It is the delay of your audio interface, there and back.").weak());
+        ui.horizontal(|ui| {
+            if ui.add(egui::Slider::new(&mut self.latency_ms, 0.0..=400.0).suffix(" ms").text("Latency")).changed() {
+                self.latency_measured = false;
+                self.save_prefs();
+            }
+            if ui.button("Measure…").on_hover_text("Plays 10 clicks and measures the delay of your setup").clicked() {
+                self.show_calib = true;
+                self.calib_result = None;
+            }
+        });
+        ui.label(
+            RichText::new(if self.latency_measured {
+                "Measured on this setup. Measure again when you change the input, the output or the buffer size."
+            } else {
+                "Not measured yet: press Measure once, so your timing is judged against the song and not your sound card."
+            })
+            .weak(),
+        );
         ui.add_space(10.0);
         ui.label(RichText::new("Privacy").strong());
         ui.label(
             "Tracks, takes and analyses never leave this computer. The only download is the separation model, and only after you agree.",
         );
         ui.add_space(10.0);
+        ui.label(RichText::new("Your data").strong());
+        let dirs = session::own_dirs();
+        ui.label(format!(
+            "Settings and downloaded models take {} on this computer. Uninstalling the app leaves them, so remove them here first if you are done with Woodshed.",
+            human_size(self.data_size)
+        ));
+        for d in &dirs {
+            ui.label(RichText::new(d.display().to_string()).monospace().weak());
+        }
+        if self.confirm_remove {
+            ui.horizontal(|ui| {
+                ui.label("Remove the models and settings?");
+                if ui
+                    .add_enabled(!matches!(self.sep, Sep::Running(..) | Sep::Installing(..)), egui::Button::new("Remove").fill(ACCENT))
+                    .clicked()
+                {
+                    match session::remove_own_data() {
+                        Ok(n) => {
+                            self.say(&format!("Removed {}. Stem separation will ask to download again.", human_size(n)));
+                            self.latency_measured = false;
+                        }
+                        Err(e) => self.say(&format!("{e:#}")),
+                    }
+                    self.data_size = dirs.iter().map(|d| session::dir_size(d)).sum();
+                    self.confirm_remove = false;
+                }
+                if ui.button("Keep").clicked() {
+                    self.confirm_remove = false;
+                }
+            });
+        } else if ui.add_enabled(self.data_size > 0, egui::Button::new("Remove my data…")).clicked() {
+            self.confirm_remove = true;
+        }
+        ui.add_space(10.0);
         ui.label(RichText::new("Licence").strong());
         ui.label("Free to use and share for any noncommercial purpose (PolyForm Noncommercial 1.0.0). Not for sale.");
         ui.hyperlink_to("Source and donations", "https://github.com/isaacmateosv/woodshed");
+    }
+}
+
+fn human_size(b: u64) -> String {
+    match b {
+        0..1_000 => format!("{b} bytes"),
+        1_000..1_000_000 => format!("{:.0} KB", b as f64 / 1e3),
+        1_000_000..1_000_000_000 => format!("{:.0} MB", b as f64 / 1e6),
+        _ => format!("{:.1} GB", b as f64 / 1e9),
     }
 }
 

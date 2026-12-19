@@ -150,7 +150,7 @@ Those combine into a 0–100 score and a grade. Woodshed picks the single most u
 
 The rhythm part is scored differently: chroma matching per chord, plus strum timing against the grid.
 
-The delay of the audio interface (output plus input) is set once in the desktop app's Settings, or with `--latency` on the command line, and is removed before any timing is graded.
+The delay of the audio setup (output plus input) is measured once in the desktop app (*Settings > Measure*, see below), or given with `--latency` on the command line, and is removed before any timing is graded.
 
 ## The desktop app (`woodshed-app`)
 
@@ -174,6 +174,18 @@ Slowing down uses WSOLA (waveform-similarity overlap-add): 2048-sample Hann wind
 4. **Score.** When the region ends, the take goes to `woodshed-core`'s `transcribe_take` and `score_take`: the same code as `woodshed score`, so the app and the command line always agree. A take that is too short or silent is rejected with a reason rather than given a grade.
 
 If no audio arrives within 3 seconds, the app says whether the input or the output is at fault instead of waiting.
+
+### Latency calibration (`calib.rs`)
+
+Every audio setup delays what you play relative to what you hear: output buffer, converter, input buffer. *Settings > Measure* finds that delay so the scorer can remove it.
+
+1. **Same path as a take.** The input arms first, then the engine plays 10 clicks 0.6 s apart (`Cmd::Clicks`, which needs no track). So the number measured is exactly the offset a take will show.
+2. **Find each click.** The input is first-differenced (removing hum and DC, sharpening attacks) and cut into 0.5 ms energy blocks. In each click's window, from 0.2 s before it to 0.4 s after, the strongest transient must stand 11 dB above the recording's quiet floor. Its onset is where the energy first rises out of the floor before that peak.
+3. **Summarise.** Woodshed needs at least 6 of 10 clicks. It drops outliers beyond 3 MADs and reports the median, with the spread (1.4826 × MAD). If the spread is over 35 ms the hits were too uneven, and the user is asked to try again.
+
+It works two ways, and tells the user which one it saw. With a microphone, the clicks come back through the air: the hits are steady to about a millisecond, and the value is exact. With an instrument through an interface (headphones on, so the clicks never reach the input), the player strums muted strings on each click. That value includes the player's own feel, and the dialog says so. A hit up to 0.2 s early is still matched to its own click, so a player who rushes is not mistaken for a very slow sound card.
+
+On the test rig (PulseAudio loopback) it measured 50 ms. A take scored with that setting then read +1 ms, against +46 to +59 ms before.
 
 ### Text and fonts
 

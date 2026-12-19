@@ -54,6 +54,12 @@ pub enum Cmd {
     /// one level per source, 0..1.5
     Gains(Vec<f32>),
     Metronome(bool),
+    /// play only clicks at these times (seconds from now), then stop `tail` seconds after the
+    /// last one: latency calibration, which needs no track
+    Clicks {
+        at: Vec<f64>,
+        tail: f64,
+    },
 }
 
 /// What the UI can read back without locking.
@@ -98,6 +104,8 @@ pub struct Engine {
     out: Vec<[f32; 2]>,
     out_at: usize,
     stopping: bool,
+    /// the request was clicks alone: stop when they are done
+    clicks_only: bool,
 }
 
 impl Engine {
@@ -123,6 +131,7 @@ impl Engine {
             out: vec![[0.0; 2]; HOP],
             out_at: HOP,
             stopping: false,
+            clicks_only: false,
         }
     }
 
@@ -141,6 +150,7 @@ impl Engine {
                 Cmd::Stop => self.stop(),
                 Cmd::Gains(g) => self.gains = g,
                 Cmd::Metronome(on) => self.metronome = on,
+                Cmd::Clicks { at, tail } => self.start_clicks(&at, tail),
             }
         }
     }
@@ -163,9 +173,25 @@ impl Engine {
         self.clicks.fill(0.0);
         self.out_at = HOP;
         self.stopping = false;
+        self.clicks_only = false;
         self.spec = Some(PlaySpec { from, to, speed, ..p });
         self.shared.started.store(false, Ordering::Relaxed);
         self.shared.counting.store(lead > 0, Ordering::Relaxed);
+        self.shared.playing.store(true, Ordering::Relaxed);
+    }
+
+    fn start_clicks(&mut self, at: &[f64], tail: f64) {
+        let last = at.iter().copied().fold(0.0, f64::max);
+        self.count_clicks = at.iter().map(|&t| ((t.max(0.0) * SR as f64).round() as usize, true)).collect();
+        self.count_left = ((last + tail.max(0.0)) * SR as f64).round() as usize;
+        self.count_pos = 0;
+        self.clicks.fill(0.0);
+        self.out_at = HOP;
+        self.stopping = false;
+        self.clicks_only = true;
+        self.spec = Some(PlaySpec { from: 0.0, to: 0.0, looped: false, speed: 1.0, count_in: vec![], beats: vec![] });
+        self.shared.started.store(false, Ordering::Relaxed);
+        self.shared.counting.store(true, Ordering::Relaxed);
         self.shared.playing.store(true, Ordering::Relaxed);
     }
 
@@ -210,6 +236,10 @@ impl Engine {
             self.count_left = self.count_left.saturating_sub(HOP);
             if self.count_left == 0 {
                 self.shared.counting.store(false, Ordering::Relaxed);
+                if self.clicks_only {
+                    self.stop();
+                    return;
+                }
             }
             self.shared.set_pos(spec.from - self.count_left as f64 / SR as f64 * spec.speed);
             return;
@@ -308,6 +338,21 @@ mod tests {
 
     fn sine(f: f64, secs: f64) -> Vec<f32> {
         (0..(secs * SR as f64) as usize).map(|i| (2.0 * std::f64::consts::PI * f * i as f64 / SR as f64).sin() as f32 * 0.5).collect()
+    }
+
+    #[test]
+    fn clicks_alone_play_on_time_without_a_track_then_stop() {
+        let (tx, rx) = channel();
+        let (ttx, _trx) = channel();
+        let mut e = Engine::new(rx, ttx);
+        tx.send(Cmd::Clicks { at: vec![0.1, 0.5], tail: 0.2 }).unwrap();
+        let mut out = vec![[0f32; 2]; SR as usize];
+        e.render(&mut out);
+        assert!(!e.shared.playing.load(Ordering::Relaxed));
+        let first = |from: usize| out[from..].iter().position(|f| f[0].abs() > 0.01).map(|i| (i + from) as f64 / SR as f64);
+        assert!((first(0).unwrap() - 0.1).abs() < 0.001);
+        assert!((first(SR as usize / 4).unwrap() - 0.5).abs() < 0.001);
+        assert!(out[(0.75 * SR as f64) as usize..].iter().all(|f| f[0] == 0.0));
     }
 
     #[test]

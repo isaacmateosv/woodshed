@@ -26,3 +26,5 @@ opt-level = 3
 
 [profile.release]
 lto = "thin"
+# smaller downloads; panics still name the file and line
+strip = "debuginfo"

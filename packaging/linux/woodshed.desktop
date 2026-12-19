@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Woodshed
+GenericName=Practice tool
+Comment={{comment}}
+Exec={{exec}} %f
+Icon={{icon}}
+Terminal=false
+Categories={{categories}}Education;
+Keywords=guitar;bass;solo;tab;practice;learn;transcribe;
+MimeType=audio/mpeg;audio/flac;audio/x-flac;audio/wav;audio/x-wav;audio/ogg;audio/mp4;audio/x-m4a;audio/aac;
+StartupWMClass=woodshed-app

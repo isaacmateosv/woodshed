@@ -14,6 +14,19 @@ Then it listens to you play it and tells you how close you are.
 
 Everything runs on your own machine. There is no account, no upload and no telemetry.
 
+## Install
+
+Download Woodshed for your computer from the [latest release](https://github.com/isaacmateosv/woodshed/releases):
+
+| Your computer | Download |
+|---|---|
+| Windows 10 or 11 | `Woodshed-…-windows-x64-setup.exe`: open it and follow the steps (no administrator password) |
+| Mac, Apple silicon or Intel | `Woodshed-…-macos.dmg`: open it and drag Woodshed onto Applications |
+| Ubuntu, Debian, Mint | `woodshed-…-linux-x86_64.deb`: double-click to install |
+| Other Linux | `Woodshed-…-linux-x86_64.AppImage`: make it executable and double-click |
+
+It works straight away: the analysis, lessons, slow-down and scoring need no download and no account. The release notes explain the one-time "unknown publisher" prompt of this unsigned preview, and how to uninstall. Before your first play-along, open **Settings** and press **Measure** so your sound card's delay is taken out of your timing.
+
 ## What it does
 
 | Step | What you get |
@@ -41,23 +54,21 @@ This repository is the native Rust rewrite of a working web prototype, which liv
 | Hearing your part (web lab) | **Done.** *Focus* brings the studied part forward in the recording, with an EQ shaped for solo, rhythm or bass. A synced *synth guide* can double the part over the recording, and a Mix panel (key X) sets all three levels. The synth voices have a doubled string, an amp, a speaker cabinet and a small room. The recording stays the default sound. |
 | Player's-eye fretboard (web lab) | **Done.** The neck as you see it looking down at your own guitar: real fret spacing in true perspective, the low string nearest you. Switch with V or the *Diagram / Player's eye* control; Stage view follows the same choice. |
 | Focus mix with real stems (`woodshed separate`) | **Done.** Writes the track with the chosen stem 9 dB forward (`--focus` sets the amount), next to the stem and the backing. |
-| Desktop app (`woodshed-app`) | **Done.** Open a track (or drop it on the window) and all three parts are decoded. Lesson, tab and fretboard (diagram or player's eye) for each part. Loop a phrase or the whole track at 40–100% speed with the pitch kept, with a count-in and a click. Separate the stems on the device, then mix them, or bring your part forward with one click. *Play along and score* counts you in, listens through your input, shows the note you are playing next to the note you should play, and grades the take. |
+| Desktop app (`woodshed-app`) | **Done.** Open a track (or drop it on the window) and all three parts are decoded. Lesson, tab and fretboard (diagram or player's eye) for each part. Loop a phrase or the whole track at 40–100% speed with the pitch kept, with a count-in and a click. Separate the stems on the device, then mix them, or bring your part forward with one click. *Play along and score* counts you in, listens through your input, shows the note you are playing next to the note you should play, and grades the take. *Measure* in Settings finds your sound card's delay from 10 clicks, so timing is judged against the song. Installers for Windows, macOS and Linux. |
 | Piano and keys | Not yet. HTDemucs puts keys in the same stem as guitars, and a keyboard part needs polyphonic transcription and a different teaching layer (voicings, hands), not guitar strings and frets. It is the next big piece. |
 
 ## Try it
 
 You need [Rust](https://rustup.rs) 1.92 or newer. On Linux, also the ALSA and keyboard headers: `sudo apt install libasound2-dev libxkbcommon-dev`.
 
-**No Rust?** Download a preview build of the desktop app and the command-line tool for Linux, macOS or Windows from [Releases](https://github.com/isaacmateosv/woodshed/releases). The release notes explain how to open the unsigned app.
-
-**The desktop app** is the easiest way in:
+To build from source instead, start with the desktop app:
 
 ```sh
 git clone https://github.com/isaacmateosv/woodshed && cd woodshed
 cargo run -p woodshed-app --release                  # or: … --release -- song.mp3
 ```
 
-Start with a built-in example, or open your own track (Ctrl+O, or drop it on the window). Pick Lead, Rhythm or Bass (keys 1, 2, 3). Space plays the phrase; ← and → move between phrases; − and + change the speed. *Play along and score* (R) counts you in and listens. Plug your guitar in through an audio interface, or use a microphone with headphones on. Set your interface's latency in Settings, then press ? to see all the shortcuts.
+Start with a built-in example, or open your own track (Ctrl+O, or drop it on the window). Pick Lead, Rhythm or Bass (keys 1, 2, 3). Space plays the phrase; ← and → move between phrases; − and + change the speed. *Play along and score* (R) counts you in and listens. Plug your guitar in through an audio interface, or use a microphone with headphones on. Press Measure in Settings once to take your sound card's delay out of the timing, then press ? to see all the shortcuts.
 
 **The command-line tool** does the same work in scripts:
 
