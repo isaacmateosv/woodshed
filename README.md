@@ -135,6 +135,15 @@ Woodshed is free to use and not for sale. It is licensed under the [PolyForm Non
 
 Woodshed is source-available rather than "open source" in the OSI sense, because it forbids commercial use.
 
+**Third-party parts keep their own licences.** Woodshed downloads, at your request, two components that other people made:
+
+| Component | Author | Licence | Where its notice is |
+|---|---|---|---|
+| HTDemucs separation model (`htdemucs.onnx`) | Meta AI | MIT | [tools/models/LICENSE-htdemucs](tools/models/LICENSE-htdemucs), shipped with each model release |
+| onnxruntime | Microsoft | MIT | inside Microsoft's release archive |
+
+MIT asks only that the authors' notice travels with their files. It does not change Woodshed's terms: Woodshed itself, and any version of it, still may not be sold or used commercially. Those two components are freely available from their authors anyway, under their own terms.
+
 ## Support the project
 
 Woodshed is free and has no ads, accounts or tracking. If it helps you practise, you can support its development through the **Sponsor** button on this repository.
