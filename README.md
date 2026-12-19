@@ -48,6 +48,8 @@ This repository is the native Rust rewrite of a working web prototype, which liv
 
 You need [Rust](https://rustup.rs) 1.92 or newer. On Linux, also the ALSA and keyboard headers: `sudo apt install libasound2-dev libxkbcommon-dev`.
 
+**No Rust?** Download a preview build of the desktop app and the command-line tool for Linux, macOS or Windows from [Releases](https://github.com/isaacmateosv/woodshed/releases). The release notes explain how to open the unsigned app.
+
 **The desktop app** is the easiest way in:
 
 ```sh
