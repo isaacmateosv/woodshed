@@ -2,7 +2,7 @@
 // recording (slowed down without changing pitch, by the browser's own time-stretcher) or a synth
 // rendering of the transcription. Everything stays on the device.
 
-import type { ChannelMode } from '../engine/types.ts';
+import type { ChannelMode, Part } from '../engine/types.ts';
 
 export const ANALYSIS_SR = 22050;
 export const MAX_FILE_MB = 250;
@@ -76,6 +76,43 @@ export function wavBlob(x: Float32Array, sr: number): Blob {
   return new Blob([buf], { type: 'audio/wav' });
 }
 
+// ---------- mix ----------
+
+/** How the recording is heard. `focus` lifts the studied part's range with an EQ (the browser has
+ * no stems); `guide` layers the decoded part, played by the synth, over the recording in sync. */
+export interface Mix { focus: number; rec: number; guide: number }
+export const MIX_PRESETS: { id: string; label: string; hint: string; mix: Mix }[] = [
+  { id: 'focus', label: 'Focus', hint: 'The recording, with the part you study brought forward', mix: { focus: 0.7, rec: 1, guide: 0 } },
+  { id: 'guide', label: 'Focus + guide', hint: 'The synth doubles the part over the recording, so you can pick it out', mix: { focus: 0.7, rec: 0.8, guide: 0.55 } },
+  { id: 'orig', label: 'Original', hint: 'The recording as it is', mix: { focus: 0, rec: 1, guide: 0 } },
+];
+export const DEFAULT_MIX: Mix = MIX_PRESETS[0].mix;
+export const presetOf = (m: Mix) => MIX_PRESETS.find(p => p.mix.focus === m.focus && p.mix.rec === m.rec && p.mix.guide === m.guide)?.id ?? 'custom';
+export function cleanMix(x: unknown): Mix {
+  const o = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>;
+  const n = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(1, Math.round(v * 100) / 100)) : d);
+  return { focus: n(o.focus, DEFAULT_MIX.focus), rec: n(o.rec, DEFAULT_MIX.rec), guide: n(o.guide, DEFAULT_MIX.guide) };
+}
+
+// Where each part sits in a mix: [low shelf Hz, dB], [peak Hz, dB, Q], [high shelf Hz, dB] at full focus.
+const FOCUS: Record<Part, { ls: [number, number]; pk: [number, number, number]; hs: [number, number] }> = {
+  lead: { ls: [250, -7], pk: [2200, 7, 0.9], hs: [7500, -4] },    // the solo's bite lives at 1-4 kHz
+  rhythm: { ls: [160, -5], pk: [1100, 4.5, 0.6], hs: [6000, -2] }, // chords fill the low mids
+  bass: { ls: [140, 8], pk: [1300, -6, 0.6], hs: [3500, -7] },     // fundamentals up, the rest down
+};
+
+let master: DynamicsCompressorNode | null = null;
+/** A safety limiter in front of the speakers, so boosts never clip. */
+export function masterOut(): AudioNode {
+  const ctx = audioCtx();
+  if (!master) {
+    master = ctx.createDynamicsCompressor();
+    master.threshold.value = -2; master.knee.value = 0; master.ratio.value = 20; master.attack.value = 0.002; master.release.value = 0.15;
+    master.connect(ctx.destination);
+  }
+  return master;
+}
+
 // ---------- playback ----------
 
 export interface PlayRequest {
@@ -110,6 +147,13 @@ export class MediaPlayer {
   private nextClick = 0;
   private startTimer = 0;
   click = true;
+  private g: { ls: BiquadFilterNode; pk: BiquadFilterNode; hs: BiquadFilterNode; rec: GainNode; guide: GainNode } | null = null;
+  private mix: Mix = DEFAULT_MIX;
+  private part: Part = 'lead';
+  private guideBuf: AudioBuffer | null = null;
+  private guideSrc: AudioBufferSourceNode | null = null;
+  private guideT0 = 0;     // context time when the guide's first sample plays
+  private lastCheck = 0;
   constructor(url: string, offset: number, private onTick: Tick) {
     this.el = new Audio();
     this.el.src = url;
@@ -120,6 +164,67 @@ export class MediaPlayer {
   }
   get playing() { return !!this.req; }
   private live = false;
+  /** Route the element through the focus EQ (once: an element can feed only one graph). */
+  private graph() {
+    if (this.g) return this.g;
+    try {
+      const ctx = audioCtx();
+      const src = ctx.createMediaElementSource(this.el);
+      const ls = ctx.createBiquadFilter(), pk = ctx.createBiquadFilter(), hs = ctx.createBiquadFilter();
+      ls.type = 'lowshelf'; pk.type = 'peaking'; hs.type = 'highshelf';
+      const rec = ctx.createGain(), guide = ctx.createGain();
+      src.connect(ls).connect(pk).connect(hs).connect(rec).connect(masterOut());
+      guide.connect(masterOut());
+      this.g = { ls, pk, hs, rec, guide };
+      this.applyMix(true);
+    } catch { /* no WebAudio routing: the element plays as it is */ }
+    return this.g;
+  }
+  setMix(m: Mix, part: Part) {
+    this.mix = m; this.part = part;
+    this.applyMix(false);
+  }
+  private applyMix(now: boolean) {
+    const g = this.g;
+    if (!g) return;
+    const ctx = audioCtx(), f = this.mix.focus, F = FOCUS[this.part], t = ctx.currentTime, tc = now ? 0.001 : 0.06;
+    g.ls.frequency.value = F.ls[0]; g.pk.frequency.value = F.pk[0]; g.pk.Q.value = F.pk[2]; g.hs.frequency.value = F.hs[0];
+    g.ls.gain.setTargetAtTime(F.ls[1] * f, t, tc);
+    g.pk.gain.setTargetAtTime(F.pk[1] * f, t, tc);
+    g.hs.gain.setTargetAtTime(F.hs[1] * f, t, tc);
+    // make up for the boost so turning focus up does not just make everything louder
+    const boost = Math.max(0, F.ls[1], F.pk[1], F.hs[1]) * f;
+    g.rec.gain.setTargetAtTime(this.mix.rec * Math.pow(10, (-0.5 * boost) / 20), t, tc);
+    g.guide.gain.setTargetAtTime(this.mix.guide * 0.9, t, tc);
+  }
+  /** The synth's take on the part for [from, to) at the request's speed, no count-in and no clicks. */
+  setGuide(samples: Float32Array | null, sr: number) {
+    this.stopGuide();
+    if (!samples) { this.guideBuf = null; return; }
+    const ctx = audioCtx();
+    this.guideBuf = ctx.createBuffer(1, samples.length, sr);
+    this.guideBuf.getChannelData(0).set(samples);
+    if (this.live && this.req) this.startGuide(this.el.currentTime - this.offset);
+  }
+  private startGuide(songT: number) {
+    this.stopGuide();
+    const r = this.req, g = this.graph();
+    if (!r || !g || !this.guideBuf) return;
+    const ctx = audioCtx(), at = Math.max(0, (songT - r.from) / r.speed);
+    if (at >= this.guideBuf.duration) return;
+    const src = ctx.createBufferSource();
+    src.buffer = this.guideBuf;
+    src.connect(g.guide);
+    const t0 = ctx.currentTime + 0.01;
+    src.start(t0, at);
+    this.guideSrc = src;
+    this.guideT0 = t0 - at;
+    this.lastCheck = performance.now();
+  }
+  private stopGuide() {
+    if (this.guideSrc) { try { this.guideSrc.stop(); } catch { /* already stopped */ } this.guideSrc.disconnect(); }
+    this.guideSrc = null;
+  }
   /** Call from the click that starts playback: the element is started (muted) right away, which
    * satisfies autoplay rules, then un-muted when the count-in ends. */
   play(r: PlayRequest) {
@@ -127,6 +232,7 @@ export class MediaPlayer {
     this.req = r;
     const ctx = audioCtx();
     ctx.resume().catch(() => {});
+    this.graph();
     const el = this.el;
     el.playbackRate = r.speed;
     try { el.currentTime = this.offset + r.from; } catch { /* not seekable yet: starts at 0 */ }
@@ -144,13 +250,13 @@ export class MediaPlayer {
         try { el.currentTime = this.offset + r.from; } catch { /* ignore */ }
         el.muted = false;
         this.live = true;
-        el.play().catch(() => { this.stop(); this.onTick(r.from, false); });
+        el.play().then(() => { if (this.req === r) this.startGuide(r.from); }).catch(() => { this.stop(); this.onTick(r.from, false); });
         this.loop();
       }, lead * 1000 + 50);
     } else {
       el.muted = false;
       this.live = true;
-      el.play().catch(() => { this.stop(); this.onTick(r.from, false); });
+      el.play().then(() => { if (this.req === r) this.startGuide(el.currentTime - this.offset); }).catch(() => { this.stop(); this.onTick(r.from, false); });
       this.loop();
     }
   }
@@ -165,7 +271,13 @@ export class MediaPlayer {
         this.el.currentTime = this.offset + r.from;
         this.nextClick = r.clicks.findIndex(c => c >= r.from - 1e-3);
         if (this.nextClick < 0) this.nextClick = r.clicks.length;
+        if (this.guideBuf) this.startGuide(r.from);
       } else { this.stop(); this.onTick(r.to, false); return; }
+    } else if (this.guideSrc && !this.el.paused && performance.now() - this.lastCheck > 500) {
+      // the element and the audio clock drift apart slowly: re-align when they differ audibly
+      this.lastCheck = performance.now();
+      const guideSong = r.from + (ctx.currentTime - this.guideT0) * r.speed;
+      if (Math.abs(guideSong - t) > 0.04 * r.speed + 0.02) this.startGuide(t);
     }
     if (this.click && !this.el.paused) {
       while (this.nextClick < r.clicks.length && r.clicks[this.nextClick] < t + 0.12 * r.speed) {
@@ -180,12 +292,13 @@ export class MediaPlayer {
   stop() {
     clearTimeout(this.startTimer);
     cancelAnimationFrame(this.raf);
+    this.stopGuide();
     if (!this.el.paused) this.el.pause();
     this.el.muted = false;
     this.live = false;
     this.req = null;
   }
-  dispose() { this.stop(); this.el.removeAttribute('src'); this.el.load(); }
+  dispose() { this.stop(); this.guideBuf = null; this.el.removeAttribute('src'); this.el.load(); }
 }
 
 /** Plays a rendered buffer (the synth). The render already holds speed, count-in and clicks. */

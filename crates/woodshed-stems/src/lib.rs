@@ -33,3 +33,38 @@ pub enum StemError {
 pub fn minus(mix: &[f32], stem: &[f32]) -> Vec<f32> {
     mix.iter().zip(stem).map(|(m, s)| m - s).collect()
 }
+
+/// The track with one stem brought forward: the stem `lift_db` louder than the rest, scaled for
+/// both channels together so it peaks no higher than the mix did (no clipping, no loudness jump).
+/// Stems that leak a little still sound natural, because the rest of the band stays audible.
+pub fn focus_mix(mix: [&[f32]; 2], stem: [&[f32]; 2], lift_db: f32) -> [Vec<f32>; 2] {
+    let g = 10f32.powf(lift_db / 20.0);
+    let mut out = [0, 1].map(|c| mix[c].iter().zip(stem[c]).map(|(m, s)| s * g + (m - s)).collect::<Vec<f32>>());
+    let peak = |x: &[f32]| x.iter().fold(0f32, |a, v| a.max(v.abs()));
+    let (pin, pout) = (peak(mix[0]).max(peak(mix[1])), peak(&out[0]).max(peak(&out[1])));
+    if pout > 0.0 && pin > 0.0 {
+        let k = (pin / pout).min(1.0);
+        out.iter_mut().for_each(|x| x.iter_mut().for_each(|v| *v *= k));
+    }
+    out
+}
+
+#[cfg(test)]
+mod focus_tests {
+    use super::focus_mix;
+
+    #[test]
+    fn lifts_the_stem_and_never_peaks_above_the_mix() {
+        let stem: Vec<f32> = (0..1000).map(|i| (i as f32 * 0.05).sin() * 0.3).collect();
+        let rest: Vec<f32> = (0..1000).map(|i| (i as f32 * 0.31).sin() * 0.5).collect();
+        let mix: Vec<f32> = stem.iter().zip(&rest).map(|(a, b)| a + b).collect();
+        let [l, r] = focus_mix([&mix, &mix], [&stem, &stem], 9.0);
+        assert_eq!(l, r);
+        let peak = |x: &[f32]| x.iter().fold(0f32, |a, v| a.max(v.abs()));
+        assert!(peak(&l) <= peak(&mix) + 1e-6);
+        // the stem's share of the energy rose by about the lift
+        let dot = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f32>();
+        let ratio = |x: &[f32]| dot(x, &stem) / dot(x, &rest);
+        assert!(ratio(&l) / ratio(&mix) > 2.5, "{}", ratio(&l) / ratio(&mix));
+    }
+}

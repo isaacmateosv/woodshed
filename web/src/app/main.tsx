@@ -9,7 +9,8 @@ import { buildChordLesson, type ChordLesson } from '../engine/chordlesson.ts';
 import { beatPosition } from '../engine/rhythm.ts';
 import { tonicName } from '../engine/theory.ts';
 import type { StrumEvent } from '../engine/strumsynth.ts';
-import { BufferPlayer, MediaPlayer, analysisSignal, audioCtx, decodeFile, wavBlob, ANALYSIS_SR, type PlayRequest } from './audio.ts';
+import { BufferPlayer, MediaPlayer, analysisSignal, audioCtx, decodeFile, wavBlob, cleanMix, ANALYSIS_SR, DEFAULT_MIX, type Mix, type PlayRequest } from './audio.ts';
+import { MixPanel, mixSummary } from './ui/mix.tsx';
 import { EXAMPLE_TITLES, exampleTranscription } from './examples.ts';
 import { SongStore, fingerprint, newCard, newId, rate, sameTrack, today, type Progress, type SongDoc } from './store.ts';
 import { hot } from './platform.ts';
@@ -21,7 +22,9 @@ import { Shortcuts, Stage } from './ui/stage.tsx';
 import { ExportView, FixSettings, PracticeView, type LoopTarget } from './ui/practice.tsx';
 import { Library, NewAnalysis, PARTS, groupTracks, type AudioSrc, type NewInit } from './ui/sheets.tsx';
 
-const SYNTH_SR = 22050;
+const MIX_KEY = 'woodshed.mix.v1';
+const loadMix = (): Mix => { try { return cleanMix(JSON.parse(localStorage.getItem(MIX_KEY) || 'null')); } catch { return DEFAULT_MIX; } };
+const SYNTH_SR = 32000; // the cabinet rolls off at 5 kHz, so 32 kHz loses nothing you can hear
 
 // ------------------------------------------------------------------ the engine worker(s)
 
@@ -197,7 +200,8 @@ function App({ boot }: { boot: Snap }) {
   const [tp, setTp] = useState<TP>(boot.tp ?? { speed: 0.75, src: 'rec', loop: true, countIn: true, click: false });
   const [playing, setPlaying] = useState(false);
   const [busy, setBusy] = useState('');
-  const [sheet, setSheet] = useState<null | 'new' | 'library' | 'keys'>(null);
+  const [sheet, setSheet] = useState<null | 'new' | 'library' | 'keys' | 'mix'>(null);
+  const [mix, setMix] = useState<Mix>(loadMix);
   const [stage, setStage] = useState(false);
   const [newInit, setNewInit] = useState<NewInit | null>(null);
   const [toast, setToast] = useState('');
@@ -253,6 +257,8 @@ function App({ boot }: { boot: Snap }) {
   const tick = useRef<(t: number, on: boolean) => void>(() => {});
   const practice = useRef({ last: 0, acc: 0 });
   const synthCache = useRef<{ key: string; samples: Float32Array } | null>(null);
+  const guideCache = useRef<{ key: string; samples: Float32Array } | null>(null);
+  const liveReq = useRef<{ id: number; req: PlayRequest } | null>(null);
   const playId = useRef(0);
 
   tick.current = (t, on) => {
@@ -267,7 +273,21 @@ function App({ boot }: { boot: Snap }) {
   useEffect(() => {
     media.current?.dispose();
     media.current = open.audio ? new MediaPlayer(open.audio.url, open.audio.offset, (t, on) => tick.current(t, on)) : null;
+    media.current?.setMix(mix, part);
   }, [open.audio?.url, open.audio?.offset]);
+  useEffect(() => {
+    media.current?.setMix(mix, part);
+    try { localStorage.setItem(MIX_KEY, JSON.stringify(mix)); } catch { /* storage full or off */ }
+  }, [mix, part]);
+  // the guide is rendered only while it is audible; turning it up mid-play brings it in at once
+  const attachGuide = (id: number, req: PlayRequest) => {
+    const m = media.current;
+    if (!m) return;
+    if (mix.guide <= 0) { m.setGuide(null, SYNTH_SR); return; }
+    renderSynth(req, true).then(samples => { if (id === playId.current && media.current === m) m.setGuide(samples, SYNTH_SR); }).catch(() => {});
+  };
+  const guideOn = mix.guide > 0;
+  useEffect(() => { const L = liveReq.current; if (L && L.id === playId.current && playing) attachGuide(L.id, L.req); }, [guideOn]);
 
   const stopAll = () => { playId.current++; media.current?.stop(); synth.current?.stop(); setPlaying(false); setBusy(''); posBus.set(null); practice.current.last = 0; };
 
@@ -279,7 +299,10 @@ function App({ boot }: { boot: Snap }) {
     const req = buildRequest(r, grid, t);
     if (t.src === 'rec' && media.current) {
       media.current.click = t.click;
+      media.current.setMix(mix, part);
       media.current.play(req);
+      liveReq.current = { id, req };
+      attachGuide(id, req);
       setPlaying(true);
       return;
     }
@@ -296,16 +319,17 @@ function App({ boot }: { boot: Snap }) {
       showToast(e instanceof Error ? e.message : 'Playback failed.');
     }
   };
-  const renderSynth = async (req: PlayRequest): Promise<Float32Array> => {
-    const tr = view.tr;
-    const key = JSON.stringify([open.doc.id, open.doc.updated, open.doc.tr.notes.length, open.doc.ov, req.from, req.to, req.speed, req.countIn, req.clicks.length, part]);
-    if (synthCache.current?.key === key) return synthCache.current.samples;
-    const accent = [...req.accents];
-    const base = { sr: SYNTH_SR, from: req.from, to: req.to, speed: req.speed, countIn: req.countIn, clicks: req.clicks, accent };
+  /** The synth's take on the part. As a guide under the recording it has no count-in and no clicks. */
+  const renderSynth = async (req: PlayRequest, guide = false): Promise<Float32Array> => {
+    const tr = view.tr, cache = guide ? guideCache : synthCache;
+    const key = JSON.stringify([open.doc.id, open.doc.updated, open.doc.tr.notes.length, open.doc.ov, req.from, req.to, req.speed, guide ? 0 : req.countIn, guide ? 0 : req.clicks.length, part]);
+    if (cache.current?.key === key) return cache.current.samples;
+    const accent = guide ? [] : [...req.accents];
+    const base = { sr: SYNTH_SR, from: req.from, to: req.to, speed: req.speed, countIn: guide ? 0 : req.countIn, clicks: guide ? [] : req.clicks, accent };
     const samples = part === 'rhythm'
       ? await engine.job({ type: 'render', kind: 'strums', chords: tr.chords ?? [], strums: strumEvents(tr, grid).filter(s => s.t > req.from - 0.5 && s.t < req.to), tuning: tr.settings.tuning.startsWith('bass') ? 'std' : tr.settings.tuning, opts: base })
       : await engine.job({ type: 'render', kind: 'notes', notes: tr.notes.filter(n => n.t + n.d > req.from - 0.5 && n.t < req.to + 0.05), opts: part === 'bass' ? { ...base, instrument: 'bass', drive: 0, sustainDb: 20 } : base });
-    synthCache.current = { key, samples };
+    cache.current = { key, samples };
     return samples;
   };
   const play = () => { if (playing) stopAll(); else startPlayback(region, effTp()); };
@@ -517,6 +541,7 @@ function App({ boot }: { boot: Snap }) {
     if (k === 's' || k === 'S') return act(() => setTp(t => ({ ...t, src: t.src === 'rec' ? 'synth' : 'rec' })));
     if (k === 'c' || k === 'C') return act(() => setTp(t => ({ ...t, countIn: !t.countIn })));
     if (k === 'm' || k === 'M') return act(() => setTp(t => ({ ...t, click: !t.click })));
+    if (k === 'x' || k === 'X') return act(() => setSheet(v => (v === 'mix' ? null : 'mix')));
     if (k === 'PageDown' || k === 'PageUp') return act(() => step(k === 'PageDown' ? 1 : -1));
     // A button that was clicked keeps focus, but the player's hands are on the instrument now:
     // space and arrows drive playback. Reached with Tab, a button keeps its own keys.
@@ -700,6 +725,10 @@ function App({ boot }: { boot: Snap }) {
           <button type="button" aria-label="Faster" onClick={() => bump(0.05)}>+</button>
         </div>
         <Seg id="tp-src" label="Sound" small value={tp.src} options={[{ v: 'rec', label: 'Recording', hint: open.audio ? 'The track itself, slowed without changing pitch' : 'Attach the track to hear it' }, { v: 'synth', label: 'Synth', hint: 'Only the transcribed part, played by a synth' }]} onChange={v => setTp({ ...tp, src: v })} />
+        <button type="button" class="secondary small mix-open" aria-keyshortcuts="X" aria-label={`Mix: ${tp.src === 'rec' && open.audio ? mixSummary(mix) : 'settings'}`} onClick={() => setSheet('mix')} title="Mix: bring the part forward, or layer the synth over the recording (X)">
+          <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 4 V20 M12 4 V20 M18 4 V20" class="stroke thin" /><rect x="3.5" y="12" width="5" height="3" rx="1" class="fill" /><rect x="9.5" y="7" width="5" height="3" rx="1" class="fill" /><rect x="15.5" y="14" width="5" height="3" rx="1" class="fill" /></svg>
+          <span>{tp.src === 'rec' && open.audio ? mixSummary(mix) : 'Mix'}</span>
+        </button>
         <details class="tp-more">
           <summary aria-label="More playback options"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="5" cy="12" r="2" class="fill" /><circle cx="12" cy="12" r="2" class="fill" /><circle cx="19" cy="12" r="2" class="fill" /></svg></summary>
           <div class="tp-pop">
@@ -716,6 +745,10 @@ function App({ boot }: { boot: Snap }) {
           partLabel={`${PART_LABEL[part]} · ${open.doc.title}`} onPlay={play} onStep={step} onSpeed={bump} onLoop={() => setTp(t => ({ ...t, loop: !t.loop }))} onClose={() => setStage(false)} />
       )}
       {toast && <div class="toast" role="status">{toast}</div>}
+      <Sheet open={sheet === 'mix'} onClose={() => setSheet(null)} title="Mix">
+        <MixPanel mix={mix} onChange={setMix} part={part} partLabel={PART_LABEL[part]} hasRecording={!!open.audio} synth={tp.src === 'synth'}
+          onRecording={() => setTp(t => ({ ...t, src: 'rec' }))} />
+      </Sheet>
       <Sheet open={sheet === 'keys'} onClose={() => setSheet(null)} title="Shortcuts">
         <p class="fine">For practising with the instrument in your hands. A page-turner pedal works too: it sends Page Up and Page Down.</p>
         <Shortcuts />

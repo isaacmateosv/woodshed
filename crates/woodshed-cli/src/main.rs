@@ -163,7 +163,7 @@ enum Cmd {
         #[arg(short, long)]
         out: Option<PathBuf>,
     },
-    /// Split a track into a stem and the backing without it, on this device
+    /// Split a track into a stem, the backing without it, and a mix with the stem brought forward, on this device
     Separate {
         audio: PathBuf,
         #[arg(long, value_enum)]
@@ -176,6 +176,9 @@ enum Cmd {
         /// MDX-Net only: run each chunk twice for a cleaner result (twice as slow)
         #[arg(long)]
         denoise: bool,
+        /// how far forward the stem sits in the focus mix, in dB (0 to 24)
+        #[arg(long, default_value_t = 9.0, value_parser = focus_db)]
+        focus: f32,
     },
     /// List, download or import the separation models
     Models {
@@ -283,7 +286,7 @@ fn run(cli: Cli) -> Result<()> {
             print_lesson(&mut tr, false)?;
             eprintln!("\nSaved the song to {}. Score a take with:\n  woodshed score {} your-take.wav", path.display(), path.display());
         }
-        Cmd::Separate { audio, stem, engine, out, denoise } => {
+        Cmd::Separate { audio, stem, engine, out, denoise, focus } => {
             let a = decode_file(&audio, Limits::default())?;
             let [l, r] = run_separation(&a, stem, engine, denoise)?;
             let (ml, mr) = stereo_at_model_rate(&a);
@@ -292,14 +295,19 @@ fn run(cli: Cli) -> Result<()> {
             let base = audio.file_stem().map_or("track".into(), |s| s.to_string_lossy().to_string());
             let stem_path = dir.join(format!("{base}.{}.wav", stem.name()));
             let minus_path = dir.join(format!("{base}.no-{}.wav", stem.name()));
+            let focus_path = dir.join(format!("{base}.focus-{}.wav", stem.name()));
             write_wav(&stem_path, MODEL_SR, &[&l, &r])?;
             let (bl, br) = (woodshed_stems::minus(&ml, &l), woodshed_stems::minus(&mr, &r));
             write_wav(&minus_path, MODEL_SR, &[&bl, &br])?;
+            let [fl, fr] = woodshed_stems::focus_mix([&ml, &mr], [&l, &r], focus);
+            write_wav(&focus_path, MODEL_SR, &[&fl, &fr])?;
             out!(
-                "Wrote\n  {}  the {} on its own\n  {}  the backing without it, to play along with",
+                "Wrote\n  {}  the {} on its own\n  {}  the backing without it, to play along with\n  {}  the whole track with the {} {focus:.0} dB forward, to study it",
                 stem_path.display(),
                 stem.name(),
-                minus_path.display()
+                minus_path.display(),
+                focus_path.display(),
+                stem.name()
             );
         }
         Cmd::Models { action } => {
@@ -534,6 +542,13 @@ fn run_separation(a: &woodshed_audio::Audio, stem: StemArg, engine: EngineArg, d
         }
     })?;
     Ok(out)
+}
+
+fn focus_db(s: &str) -> std::result::Result<f32, String> {
+    match s.parse::<f32>() {
+        Ok(v) if (0.0..=24.0).contains(&v) => Ok(v),
+        _ => Err("give a number of dB from 0 to 24".into()),
+    }
 }
 
 fn part_name(p: Part) -> &'static str {

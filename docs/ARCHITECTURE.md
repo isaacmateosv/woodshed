@@ -112,6 +112,25 @@ onnxruntime comes as Microsoft's release archive. The archive is pinned; only th
 - the separated stem goes to the analyser;
 - the mix minus that stem becomes the backing track for play-along.
 
+## Playback: voices and the mix
+
+The plucked-string synths (`synth.ts`, `strumsynth.ts` and their Rust ports) are part of the test signal: the golden transcriptions and the example WAVs depend on them sample for sample. They are therefore never changed in place. What you hear when you press play goes through a separate layer, `web/src/engine/voice.ts`:
+
+1. **Raw strings.** The synths render with `tone: false`, which skips their built-in drive and speaker filter. Their new options (pick position, pick noise, detune, seed) default to the old behaviour, so the tests are unaffected.
+2. **Doubling.** For lead, a second take 4 cents sharp, with a different pick position and noise, is mixed in at −5 dB. This gives the slow shimmer of a real string vibrating in two planes. Rhythm is double-tracked: a second performance 5 cents flat, 11 ms late, with a different strum seed, the way rhythm guitars are recorded.
+3. **Amp.** High-pass at 90 Hz, a mid push at 800 Hz, then an asymmetric tanh clipper (biased, so it adds even harmonics like a valve stage) at 2× oversampling, with DC removal.
+4. **Cabinet.** Peaks at 110 Hz (thump) and 2.4 kHz (presence), a dip at 420 Hz, then a steep roll-off above 4.8 kHz. The bass has its own chain: fingerstyle pluck, light compression, body at 80 Hz, growl at 900 Hz, low-pass at 3.5 kHz.
+5. **Room.** A small Schroeder reverb (four damped combs, two all-passes) mixed at 12% for guitar and 4% for bass.
+
+Playback renders at 32 kHz: the cabinet removes everything above about 6 kHz, so a higher rate would only cost time. A 90-second line renders in under 3 seconds in the worker.
+
+**The mix.** The browser cannot separate stems, so the web lab brings a part forward in two ways:
+
+- **Focus.** The `<audio>` element is routed through WebAudio: low shelf, peak and high shelf, set per part. Lead lifts 2.2 kHz and cuts below 250 Hz. Rhythm lifts 1.1 kHz. Bass lifts below 140 Hz and cuts the mids and highs. Gain is reduced by half the boost, so more focus does not just mean louder.
+- **Guide.** The synth renders the part for the selected region with no count-in and no clicks, and plays it in sync with the recording. Every half second the element's clock and the audio clock are compared, and the guide is re-aligned when they drift more than about 40 ms.
+
+Both feed a limiter in front of the speakers. Levels are stored on the device (`woodshed.mix.v1`). With real stems, `woodshed separate` writes `NAME.focus-STEM.wav` with `focus_mix`: the stem raised by the chosen number of dB, then the whole file scaled so it peaks no higher than the original.
+
 ## Scoring
 
 Scoring compares a take with the lesson's notes:

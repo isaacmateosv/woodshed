@@ -168,3 +168,28 @@ export function medfilt(a: Float64Array, width: number): Float64Array {
   }
   return out;
 }
+
+/** RBJ cookbook peaking and shelving filters, in place (used by the playback voices). */
+export function biquadEq(x: Float32Array, type: 'peak' | 'lowshelf' | 'highshelf', f0: number, sr: number, dB: number, q = Math.SQRT1_2): void {
+  const A = Math.pow(10, dB / 40), w0 = (2 * Math.PI * Math.min(f0, sr * 0.45)) / sr, c = Math.cos(w0), s = Math.sin(w0), alpha = s / (2 * q);
+  let b0: number, b1: number, b2: number, a0: number, a1: number, a2: number;
+  if (type === 'peak') {
+    b0 = 1 + alpha * A; b1 = -2 * c; b2 = 1 - alpha * A; a0 = 1 + alpha / A; a1 = -2 * c; a2 = 1 - alpha / A;
+  } else {
+    const sq = 2 * Math.sqrt(A) * alpha, sign = type === 'lowshelf' ? -1 : 1;
+    b0 = A * ((A + 1) + sign * (A - 1) * c + sq);
+    b1 = -2 * sign * A * ((A - 1) + sign * (A + 1) * c);
+    b2 = A * ((A + 1) + sign * (A - 1) * c - sq);
+    a0 = (A + 1) - sign * (A - 1) * c + sq;
+    a1 = 2 * sign * ((A - 1) - sign * (A + 1) * c);
+    a2 = (A + 1) - sign * (A - 1) * c - sq;
+  }
+  const B0 = b0 / a0, B1 = b1 / a0, B2 = b2 / a0, A1 = a1 / a0, A2 = a2 / a0;
+  let x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+  for (let i = 0; i < x.length; i++) {
+    const x0 = x[i];
+    const y0 = B0 * x0 + B1 * x1 + B2 * x2 - A1 * y1 - A2 * y2;
+    x2 = x1; x1 = x0; y2 = y1; y1 = y0;
+    x[i] = y0;
+  }
+}

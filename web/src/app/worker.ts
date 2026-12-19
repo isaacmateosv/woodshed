@@ -1,8 +1,9 @@
 // The engine's worker: analysis, synth rendering and the examples' audio all run here so the page
 // stays responsive. Audio arrives as a transferred Float32Array and never leaves the device.
 import { transcribe } from '../engine/transcribe.ts';
-import { renderNotes, type RenderOptions } from '../engine/synth.ts';
-import { renderStrums, type StrumEvent, type StrumRenderOptions } from '../engine/strumsynth.ts';
+import type { RenderOptions } from '../engine/synth.ts';
+import type { StrumEvent, StrumRenderOptions } from '../engine/strumsynth.ts';
+import { voiceNotes, voiceStrums } from '../engine/voice.ts';
 import { tuningById } from '../engine/fretboard.ts';
 import { exampleAudio } from './examples.ts';
 import type { Chord, Note, Part, Settings } from '../engine/types.ts';
@@ -27,8 +28,8 @@ self.onmessage = (e: MessageEvent<WorkerJob>) => {
       post({ type: 'done', tr });
     } else if (job.type === 'render') {
       const out = job.kind === 'notes'
-        ? renderNotes(job.notes, job.opts)
-        : renderStrums(job.chords, job.strums, tuningById(job.tuning), job.opts);
+        ? voiceNotes(job.notes, job.opts)
+        : voiceStrums(job.chords, job.strums, tuningById(job.tuning), job.opts);
       post({ type: 'rendered', rid: job.rid, samples: out }, [out.buffer]);
     } else if (job.type === 'example') {
       const out = exampleAudio(job.part, job.sr);

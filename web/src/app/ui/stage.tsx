@@ -18,6 +18,7 @@ export const SHORTCUTS: { keys: string[][]; text: string }[] = [
   { keys: [['L']], text: 'Loop on or off' },
   { keys: [['W']], text: 'Whole track or just the phrase' },
   { keys: [['S']], text: 'Sound: recording or synth' },
+  { keys: [['X']], text: 'Mix: bring the part forward, or add the synth guide' },
   { keys: [['C']], text: 'Count-in on or off' },
   { keys: [['M']], text: 'Metronome click on or off' },
   { keys: [['1', '2', '3']], text: 'Solo, rhythm or bass' },

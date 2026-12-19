@@ -18,6 +18,11 @@ export interface StrumRenderOptions {
   accent?: number[];
   gain?: number;
   drive?: number;
+  // used by the playback voices (voice.ts); the defaults give the test signal unchanged
+  seed?: number;
+  detune?: number;     // cents
+  pickPos?: number;    // default 0.13
+  tone?: boolean;      // apply drive and the speaker filter (default true)
 }
 
 const midiHz = (m: number) => 440 * Math.pow(2, (m - 69) / 12);
@@ -35,7 +40,8 @@ export function renderStrums(chords: Chord[], strums: StrumEvent[], tuning: Tuni
     buf: new Float32Array(maxDelay), w: 0, L: 100, g: 0, S: 0.12, prev: 0, on: false,
     exPos: -1, exLen: 0, exAmp: 0, exLp: 0, pitch: 0,
   }));
-  let seed = 4242;
+  let seed = o.seed ?? 4242;
+  const det = (o.detune ?? 0) / 100, beta = o.pickPos ?? 0.13;
   const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296 - 0.5; };
   const chordAt = (t: number) => chords.find(c => t >= c.t - 0.03 && t < c.t + c.d - 0.03);
 
@@ -64,7 +70,7 @@ export function renderStrums(chords: Chord[], strums: StrumEvent[], tuning: Tuni
     while (ei < evs.length && evs[ei].at <= t) {
       const e = evs[ei++], S = strings[e.s];
       if (e.pitch === null) { S.on = false; continue; }
-      const f = midiHz(e.pitch);
+      const f = midiHz(e.pitch + det);
       const wv = (2 * Math.PI * f) / sr, cosw = Math.cos(wv);
       const h = Math.sqrt(1 - 2 * S.S * (1 - S.S) * (1 - cosw));
       S.g = Math.min(1, Math.pow(10, -10 / 20 / f) / h);
@@ -82,7 +88,7 @@ export function renderStrums(chords: Chord[], strums: StrumEvent[], tuning: Tuni
       let y = (S.on ? S.g : 0.985) * ((1 - S.S) * d + S.S * S.prev);
       S.prev = d;
       if (S.exPos >= 0) {
-        const u = S.exPos / S.exLen, beta = 0.13;
+        const u = S.exPos / S.exLen;
         const tri = (u < beta ? u / beta : (1 - u) / (1 - beta)) - 0.5;
         S.exLp += 0.3 * (rnd() - S.exLp);
         y += S.exAmp * (1.4 * tri + 0.4 * S.exLp);
@@ -94,10 +100,12 @@ export function renderStrums(chords: Chord[], strums: StrumEvent[], tuning: Tuni
     }
     out[i] = mix;
   }
-  const drive = o.drive ?? 0.2;
+  const drive = o.tone === false ? 0 : o.drive ?? 0.2;
   if (drive > 0) { const k = 1 + drive * 6; for (let i = 0; i < total; i++) out[i] = Math.tanh(out[i] * 0.4 * k) / Math.tanh(k); }
-  biquad(out, 'lowpass', Math.min(5000, sr * 0.45), sr, 0.8);
-  biquad(out, 'highpass', 70, sr);
+  if (o.tone !== false) {
+    biquad(out, 'lowpass', Math.min(5000, sr * 0.45), sr, 0.8);
+    biquad(out, 'highpass', 70, sr);
+  }
   let pk = 0;
   for (let i = 0; i < total; i++) pk = Math.max(pk, Math.abs(out[i]));
   const norm = (o.gain ?? 0.6) / (pk || 1);

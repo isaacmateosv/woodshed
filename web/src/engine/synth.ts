@@ -18,6 +18,11 @@ export interface RenderOptions {
   seed?: number;
   sustainDb?: number;  // decay while held, dB/s (default 14: an electric guitar with some gain)
   instrument?: 'guitar' | 'bass'; // speaker voicing (default guitar)
+  // used by the playback voices (voice.ts); the defaults give the test signal unchanged
+  pickPos?: number;    // where the string is plucked, as a share of its length (default 0.13)
+  scrape?: number;     // brightness of the pick noise, 0..1 (default 0.3)
+  detune?: number;     // cents
+  tone?: boolean;      // apply drive and the speaker filter (default true)
 }
 
 const midiHz = (m: number) => 440 * Math.pow(2, (m - 69) / 12);
@@ -99,6 +104,7 @@ export function renderNotes(notes: Note[], o: RenderOptions): Float32Array {
   let nextTrem = Infinity;
   let lastF = -1, lastActive = false, S = 0.06, g = 1, L = 2;
   const sustainDb = o.sustainDb ?? 14; // dB per second lost while a note is held
+  const beta = o.pickPos ?? 0.13, scrape = o.scrape ?? 0.3, det = (o.detune ?? 0) / 100;
   const startSample = 0;
   for (let i = startSample; i < total; i++) {
     const t = i / sr;
@@ -135,7 +141,7 @@ export function renderNotes(notes: Note[], o: RenderOptions): Float32Array {
     // Loop filter y = g·((1−S)·x[n] + S·x[n−1]), chosen so the string loses `dBps` per second at
     // any pitch (plain KS kills high notes far too fast), and the loop length is corrected by the
     // filter's phase delay so the note is in tune.
-    const f = midiHz(p);
+    const f = midiHz(p + det);
     if (f !== lastF || active !== lastActive) {
       lastF = f; lastActive = active;
       const wv = (2 * Math.PI * f) / sr;
@@ -159,9 +165,9 @@ export function renderNotes(notes: Note[], o: RenderOptions): Float32Array {
       // the pluck: the string's displaced shape is a triangle peaking at the pick position
       // (~0.13 of the length), whose modes fall as sin(nπβ)/n² — a strong fundamental like a real
       // string — plus a little low-passed noise for the plectrum's scrape
-      const u = excitePos / exciteLen, beta = 0.13;
+      const u = excitePos / exciteLen;
       const tri = (u < beta ? u / beta : (1 - u) / (1 - beta)) - 0.5;
-      exLp += 0.3 * (rnd() - exLp);
+      exLp += scrape * (rnd() - exLp);
       y += exciteAmp * (1.6 * tri + 0.5 * exLp);
       if (++excitePos >= exciteLen) excitePos = -1;
     }
@@ -171,12 +177,14 @@ export function renderNotes(notes: Note[], o: RenderOptions): Float32Array {
   }
 
   // tone: optional drive, then normalise
-  const drive = o.drive ?? 0.35;
+  const drive = o.tone === false ? 0 : o.drive ?? 0.35;
   if (drive > 0) {
     const k = 1 + drive * 6;
     for (let i = 0; i < total; i++) out[i] = Math.tanh(out[i] * k) / Math.tanh(k);
   }
-  if (o.instrument === 'bass') {
+  if (o.tone === false) {
+    // raw string: the playback voice does its own amp and cabinet
+  } else if (o.instrument === 'bass') {
     // bass cabinet: keep the fundamentals (down to 30 Hz), round off the top above ~2.5 kHz
     biquad(out, 'lowpass', Math.min(2500, sr * 0.45), sr, 0.7);
     biquad(out, 'highpass', 30, sr);
