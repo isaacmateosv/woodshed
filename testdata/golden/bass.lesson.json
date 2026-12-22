@@ -1,0 +1,1268 @@
+{
+  "difficulty": 2,
+  "grid": {
+    "beats": [
+      -0.2554,
+      0.3425,
+      0.9752,
+      1.5732,
+      2.1711,
+      2.7748,
+      3.3727,
+      3.9764,
+      4.5743,
+      5.1722,
+      5.7702,
+      6.3739,
+      6.9718,
+      7.5755,
+      8.1734,
+      8.7713,
+      9.3693,
+      9.973,
+      10.5709,
+      11.1688,
+      11.7667,
+      12.3762,
+      12.9741,
+      13.5721,
+      14.17,
+      14.7737,
+      15.3716,
+      15.9695,
+      16.5732,
+      17.1712,
+      17.7749,
+      18.3728,
+      18.9707,
+      19.5744,
+      20.1723
+    ],
+    "beatsPerBar": 4,
+    "bpm": 100.3,
+    "confidence": 0.87,
+    "downbeat": 1
+  },
+  "groove": {
+    "about": "root, fifth and octave: one hand shape that fits every chord",
+    "approaches": 4,
+    "archetype": "r58",
+    "chordTones": 0.86,
+    "chromatic": 4,
+    "drills": [
+      "Roots first: play only the root of each chord on beat 1 and let it ring for the whole bar, at 60 BPM. Then roots on every beat. Then the real line.",
+      "Shape walk: play root, 5th and octave of every chord in the loop as quarter notes at 60 BPM without looking. The shape never changes; only its starting fret does.",
+      "Approach game: on the last eighth of each bar, play the fret just below the next chord's root, then land the root on beat 1. Say \"and ONE\" as you go.",
+      "Lock with the drums: loop a section at 70% speed and play only the notes that hit with the kick drum. Then add the rest without losing that lock.",
+      "Note length: let the fretting fingers lift slightly to stop each note exactly where the next one starts. Short notes groove; smeared notes blur the kick."
+    ],
+    "mnemonics": [
+      {
+        "kind": "shape",
+        "label": "Root–5th–octave",
+        "text": "From any root: the 5th is one string up and two frets higher; the octave is two strings up and two frets higher. One shape, every chord."
+      },
+      {
+        "kind": "story",
+        "label": "Approach notes",
+        "text": "Like a car slowing into a parking spot: arrive at the new root from one fret below (or above) instead of dropping in from the sky."
+      },
+      {
+        "kind": "chant",
+        "label": "Say the roles",
+        "text": "R R 5 8 5 5 R R"
+      }
+    ],
+    "name": "The L-shape with approach notes",
+    "onBeat": 0.6,
+    "perBeat": 1.56,
+    "roles": {
+      "5": 0.36,
+      "7": 0.02,
+      "8": 0.16,
+      "R": 0.34,
+      "♭5": 0.08,
+      "♭9": 0.04
+    },
+    "rootOnChange": 0.88,
+    "text": [
+      "Groove: The L-shape with approach notes, root, fifth and octave: one hand shape that fits every chord.",
+      "Lands the root on 7 of 8 chord changes (88%): the bass is telling everyone where the harmony is.",
+      "Notes over the chord: 5 36%, R 34%, 8 16%, ♭5 8%. Chord tones make up 86% of the notes.",
+      "4 approach notes (4 chromatic, a half step away), mostly from below: the line leans into each new chord instead of jumping to it.",
+      "About 1.6 notes per beat, 60% of them on the beat."
+    ]
+  },
+  "key": {
+    "alternatives": [
+      {
+        "quality": "minor",
+        "score": 0.737,
+        "tonic": 9
+      },
+      {
+        "quality": "major",
+        "score": 0.632,
+        "tonic": 5
+      },
+      {
+        "quality": "major",
+        "score": 0.563,
+        "tonic": 7
+      }
+    ],
+    "confidence": 1.0,
+    "flats": false,
+    "home": {
+      "coverage": 0.943,
+      "id": "ionian",
+      "name": "major scale (Ionian)",
+      "outside": [
+        6,
+        8
+      ],
+      "root": 0
+    },
+    "pcWeights": [
+      0.2289,
+      0.0,
+      0.0628,
+      0.0,
+      0.0922,
+      0.1323,
+      0.0228,
+      0.2192,
+      0.0346,
+      0.1781,
+      0.0,
+      0.0293
+    ],
+    "quality": "major",
+    "tonic": 0
+  },
+  "map": [
+    {
+      "fret": 0,
+      "str": 1,
+      "w": 0.8939682539682541
+    },
+    {
+      "fret": 2,
+      "str": 2,
+      "w": 1.1900226757369614
+    },
+    {
+      "fret": 2,
+      "str": 3,
+      "w": 1.2248526077097508
+    },
+    {
+      "fret": 0,
+      "str": 0,
+      "w": 0.5108390022675737
+    },
+    {
+      "fret": 1,
+      "str": 0,
+      "w": 1.7466732426303855
+    },
+    {
+      "fret": 3,
+      "str": 1,
+      "w": 2.879256689342404
+    },
+    {
+      "fret": 3,
+      "str": 2,
+      "w": 1.2016326530612247
+    },
+    {
+      "fret": 2,
+      "str": 1,
+      "w": 0.5515195011337868
+    },
+    {
+      "fret": 5,
+      "str": 2,
+      "w": 2.316190476190477
+    },
+    {
+      "fret": 5,
+      "str": 3,
+      "w": 1.1668027210884353
+    },
+    {
+      "fret": 2,
+      "str": 0,
+      "w": 0.6328344671201813
+    },
+    {
+      "fret": 3,
+      "str": 0,
+      "w": 1.6532344671201815
+    },
+    {
+      "fret": 5,
+      "str": 1,
+      "w": 1.1668027210884353
+    },
+    {
+      "fret": 4,
+      "str": 0,
+      "w": 0.4992290249433107
+    },
+    {
+      "fret": 5,
+      "str": 0,
+      "w": 0.9072793650793651
+    }
+  ],
+  "overview": [
+    "Tonal centre: C major. Home scale: C major scale (Ionian), which covers 94% of the playing (by duration).",
+    "Groove: The L-shape with approach notes, root, fifth and octave: one hand shape that fits every chord.",
+    "Lands the root on 7 of 8 chord changes (88%): the bass is telling everyone where the harmony is.",
+    "Notes over the chord: 5 36%, R 34%, 8 16%, ♭5 8%. Chord tones make up 86% of the notes.",
+    "4 approach notes (4 chromatic, a half step away), mostly from below: the line leans into each new chord instead of jumping to it.",
+    "About 1.6 notes per beat, 60% of them on the beat.",
+    "Its core is the C major pentatonic (78% of the playing); F (4) and B (7) add the major colour.",
+    "Colour notes outside the home scale: G♭ (♭5) and A♭ (♭6).",
+    "Techniques heard: 1 bend.",
+    "Tempo about 100 BPM, mostly straight 8ths and 16ths.",
+    "Most of the playing sits between frets 2 and 5.",
+    "Hardest moment: phrase 2, \"The Valley\" (major phrase, difficulty 3/5)."
+  ],
+  "phrases": [
+    {
+      "_strings": [
+        3,
+        2,
+        1,
+        0
+      ],
+      "chunks": [
+        {
+          "from": 0,
+          "to": 3
+        },
+        {
+          "from": 3,
+          "to": 6
+        },
+        {
+          "from": 6,
+          "to": 9
+        },
+        {
+          "from": 9,
+          "to": 12
+        },
+        {
+          "from": 12,
+          "to": 16
+        }
+      ],
+      "conf": 0.66,
+      "degrees": [
+        "6",
+        "6",
+        "3",
+        "6",
+        "3",
+        "3",
+        "4",
+        "4",
+        "1",
+        "4",
+        "1",
+        "7",
+        "1",
+        "1",
+        "5",
+        "1"
+      ],
+      "difficulty": 1,
+      "drills": [
+        "Chunk drill: loop each chunk at 50 BPM until 3 clean takes in a row, then join two chunks."
+      ],
+      "echoes": [
+        1,
+        2
+      ],
+      "fn": [
+        "ct",
+        "ct",
+        "ct",
+        "ct",
+        "ct",
+        "ct",
+        "ct",
+        "ct",
+        "ct",
+        "ct",
+        "ct",
+        "appr",
+        "ct",
+        "ct",
+        "ct",
+        "ct"
+      ],
+      "id": "pn0",
+      "index": 0,
+      "insight": [
+        "Lives in C major scale (Ionian) (C D E F G A B): bright and resolved. Here it uses 1, 3, 4, 5, 6 and 7.",
+        "Starts on 6 (A) and lands on 1 (C): total rest, the end of the sentence.",
+        "The note that rings longest is 6 (A): the Dorian or major-6th brightness.",
+        "Over Am, F and C: 10 of 10 notes on the beat are chord tones (R, 8, 5 of the chord underneath), so the line spells out the harmony.",
+        "It ends on the root of C (C).",
+        "1 approach note leans into the next chord by a step.",
+        "40% of the moves are steps (2 frets or less). The widest move is an octave down.",
+        "Rhythm: mostly 8th notes, starting right on the beat.",
+        "Position: frets 1–5 on the G, D, A and E strings.",
+        "Shares a run of notes with phrase 2 and 3, so learning one helps with the other."
+      ],
+      "mnemonics": [
+        {
+          "kind": "story",
+          "label": "Story",
+          "text": "Warm glow → Sunshine → Lift → Itch → Home  (6 → 3 → 4 → 7 → 1)"
+        },
+        {
+          "kind": "chant",
+          "label": "Sing the numbers",
+          "text": "6 6 3 6 3 3 4 4 1 4 1 7 1 1 5 1"
+        },
+        {
+          "kind": "rhythm",
+          "label": "Say the rhythm",
+          "text": "Tea | Cof-fee | Tea | ta-·-·-·-·-ka-·-· | Tea | ·-ka-·-·-·-ka-·-·"
+        },
+        {
+          "kind": "shape",
+          "label": "Hand map",
+          "text": "One hand position: index finger at fret 1, reaching up to 5. First note: A string, fret 0."
+        },
+        {
+          "kind": "interval",
+          "label": "Signature leap",
+          "text": "perfect 5th up: sounds like \"Twinkle Twinkle Little Star\" (twin-kle LIT-). On the neck: 7 frets up the same string, or the next thinner string, 2 frets up (the power-chord shape)."
+        }
+      ],
+      "name": "Scale run up",
+      "names": [
+        "A",
+        "A",
+        "E",
+        "A",
+        "E",
+        "E",
+        "F",
+        "F",
+        "C",
+        "F",
+        "C",
+        "B",
+        "C",
+        "C",
+        "G",
+        "C"
+      ],
+      "nickname": "The Ladder",
+      "noteIdx": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15
+      ],
+      "position": {
+        "hi": 5,
+        "lo": 1
+      },
+      "rhythm": [
+        {
+          "beat": 1,
+          "slots": [
+            0
+          ],
+          "sub": 1,
+          "syllables": "ta",
+          "word": "Tea"
+        },
+        {
+          "beat": 2,
+          "slots": [
+            1,
+            2
+          ],
+          "sub": 2,
+          "syllables": "ta di",
+          "word": "Cof-fee"
+        },
+        {
+          "beat": 3,
+          "slots": [
+            3
+          ],
+          "sub": 1,
+          "syllables": "ta",
+          "word": "Tea"
+        },
+        {
+          "beat": 4,
+          "slots": [
+            4,
+            null,
+            null,
+            null,
+            null,
+            5,
+            null,
+            null
+          ],
+          "sub": 8,
+          "syllables": "ta · · · · ka · ·"
+        },
+        {
+          "beat": 5,
+          "slots": [
+            6
+          ],
+          "sub": 1,
+          "syllables": "ta",
+          "word": "Tea"
+        },
+        {
+          "beat": 6,
+          "slots": [
+            null,
+            7,
+            null,
+            null,
+            null,
+            8,
+            null,
+            null
+          ],
+          "sub": 8,
+          "syllables": "· ka · · · ka · ·"
+        },
+        {
+          "beat": 7,
+          "slots": [
+            9
+          ],
+          "sub": 1,
+          "syllables": "ta",
+          "word": "Tea"
+        },
+        {
+          "beat": 8,
+          "slots": [
+            10,
+            11
+          ],
+          "sub": 2,
+          "syllables": "ta di",
+          "word": "Cof-fee"
+        },
+        {
+          "beat": 9,
+          "slots": [
+            12
+          ],
+          "sub": 1,
+          "syllables": "ta",
+          "word": "Tea"
+        },
+        {
+          "beat": 10,
+          "slots": [
+            13,
+            14
+          ],
+          "sub": 2,
+          "syllables": "ta di",
+          "word": "Cof-fee"
+        },
+        {
+          "beat": 11,
+          "slots": [
+            15
+          ],
+          "sub": 1,
+          "syllables": "ta",
+          "word": "Tea"
+        }
+      ],
+      "roles": [
+        "R",
+        "R",
+        "5",
+        "8",
+        "5",
+        "5",
+        "R",
+        "R",
+        "5",
+        "8",
+        "5",
+        "♭5",
+        "R",
+        "R",
+        "5",
+        "8"
+      ],
+      "scale": {
+        "coverage": 1.0,
+        "id": "ionian",
+        "name": "major scale (Ionian)",
+        "outside": [],
+        "root": 0
+      },
+      "speed": 2.6,
+      "t0": 0.3831292517006803,
+      "t1": 6.977596371882087,
+      "techniques": [],
+      "under": [
+        "Am",
+        "Am",
+        "Am",
+        "Am",
+        "Am",
+        "Am",
+        "F",
+        "F",
+        "F",
+        "F",
+        "F",
+        "F",
+        "C",
+        "C",
+        "C",
+        "C"
+      ],
+      "variations": [
+        "Same notes, new place: play it 12 frets higher (same shape, one octave up).",
+        "New key: move the whole shape 5 frets down to play it in G major. Same fingering, new key.",
+        "Rhythm swap: play the same notes as triplets. The accents land on different notes and it becomes a new lick.",
+        "Call and answer: play the phrase, then make up a 2-beat reply that ends on the root. Do this three times without repeating a reply.",
+        "Cut it down: play only the first and last two notes, keeping the rhythm. That skeleton is the musical idea; everything else decorates it."
+      ]
+    },
+    {
+      "_strings": [
+        3,
+        2,
+        1,
+        0
+      ],
+      "chunks": [
+        {
+          "from": 0,
+          "to": 4
+        },
+        {
+          "from": 4,
+          "to": 7
+        },
+        {
+          "from": 7,
+          "to": 11
+        },
+        {
+          "from": 11,
+          "to": 14
+        }
+      ],
+      "conf": 0.75,
+      "degrees": [
+        "5",
+        "♭5",
+        "♭5",
+        "5",
+        "5",
+        "2",
+        "5",
+        "2",
+        "♭6",
+        "6",
+        "6",
+        "6",
+        "3",
+        "6"
+      ],
+      "difficulty": 3,
+      "drills": [
+        "Pitch-match the bend: play fret 3 (the target), then bend fret 2 until the two sound identical. Five times with the reference, five without."
+      ],
+      "echoes": [
+        0,
+        2
+      ],
+      "fn": [
+        "ct",
+        "col",
+        "col",
+        "ct",
+        "ct",
+        "ct",
+        "ct",
+        "ct",
+        "appr",
+        "ct",
+        "ct",
+        "ct",
+        "ct",
+        "ct"
+      ],
+      "id": "pn17",
+      "index": 1,
+      "insight": [
+        "Lives in C major scale (Ionian) (C D E F G A B): bright and resolved. Here it uses 2, 3, 5 and 6.",
+        "G♭ (♭5) is a bend start; the bend lands on a scale note: the ♭5 blue note, tension you pass through.",
+        "A♭ (♭6) is a chromatic approach, a half step into the next note: the ♭6, natural-minor darkness.",
+        "Over C, G and Am: 7 of 8 notes on the beat are chord tones (5, R, 8 of the chord underneath), so the line spells out the harmony.",
+        "It ends on the root of Am (A).",
+        "1 approach note leans into the next chord by a step.",
+        "Starts on 5 (G) and lands on 6 (A): the Dorian or major-6th brightness.",
+        "46% of the moves are steps (2 frets or less). The widest move is an octave down.",
+        "Rhythm: mostly 8th notes, starting right on the beat.",
+        "Position: frets 2–5 on the G, D, A and E strings.",
+        "Shares a run of notes with phrase 1 and 3, so learning one helps with the other."
+      ],
+      "mnemonics": [
+        {
+          "kind": "story",
+          "label": "Story",
+          "text": "Pillar → Blue wink → Pillar → Dark cloud → Warm glow  (5 → ♭5 → 5 → ♭6 → 6)"
+        },
+        {
+          "kind": "chant",
+          "label": "Sing the numbers",
+          "text": "5 5 ♭5 5 5 2 5 2 ♭6 6 6 6 3 6"
+        },
+        {
+          "kind": "rhythm",
+          "label": "Say the rhythm",
+          "text": "Cof-fee | ta-ka-·-·-·-·-·-· | Cof-fee | Tea | ta-·-·-·-·-ka-·-· | ta-va-·-·-·-·"
+        },
+        {
+          "kind": "shape",
+          "label": "Hand map",
+          "text": "One hand position: index finger at fret 2, reaching up to 5. First note: D string, fret 5."
+        },
+        {
+          "kind": "interval",
+          "label": "Signature leap",
+          "text": "perfect 5th up: sounds like \"Twinkle Twinkle Little Star\" (twin-kle LIT-). On the neck: 7 frets up the same string, or the next thinner string, 2 frets up (the power-chord shape)."
+        }
+      ],
+      "name": "Major phrase",
+      "names": [
+        "G",
+        "G♭",
+        "G♭",
+        "G",
+        "G",
+        "D",
+        "G",
+        "D",
+        "A♭",
+        "A",
+        "A",
+        "A",
+        "E",
+        "A"
+      ],
+      "nickname": "The Valley",
+      "noteIdx": [
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29
+      ],
+      "position": {
+        "hi": 5,
+        "lo": 2
+      },
+      "rhythm": [
+        {
+          "beat": 12,
+          "slots": [
+            0,
+            1
+          ],
+          "sub": 2,
+          "syllables": "ta di",
+          "word": "Cof-fee"
+        },
+        {
+          "beat": 13,
+          "slots": [
+            2,
+            3,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          "sub": 8,
+          "syllables": "ta ka · · · · · ·"
+        },
+        {
+          "beat": 14,
+          "slots": [
+            4,
+            5
+          ],
+          "sub": 2,
+          "syllables": "ta di",
+          "word": "Cof-fee"
+        },
+        {
+          "beat": 15,
+          "slots": [
+            6
+          ],
+          "sub": 1,
+          "syllables": "ta",
+          "word": "Tea"
+        },
+        {
+          "beat": 16,
+          "slots": [
+            7,
+            null,
+            null,
+            null,
+            null,
+            8,
+            null,
+            null
+          ],
+          "sub": 8,
+          "syllables": "ta · · · · ka · ·"
+        },
+        {
+          "beat": 17,
+          "slots": [
+            9,
+            10,
+            null,
+            null,
+            null,
+            null
+          ],
+          "sub": 6,
+          "syllables": "ta va · · · ·"
+        },
+        {
+          "beat": 18,
+          "slots": [
+            11,
+            12
+          ],
+          "sub": 2,
+          "syllables": "ta di",
+          "word": "Cof-fee"
+        },
+        {
+          "beat": 19,
+          "slots": [
+            13
+          ],
+          "sub": 1,
+          "syllables": "ta",
+          "word": "Tea"
+        }
+      ],
+      "roles": [
+        "5",
+        "♭5",
+        "7",
+        "R",
+        "R",
+        "5",
+        "8",
+        "5",
+        "♭9",
+        "R",
+        "R",
+        "R",
+        "5",
+        "8"
+      ],
+      "scale": {
+        "coverage": 0.923,
+        "id": "ionian",
+        "name": "major scale (Ionian)",
+        "outside": [
+          6,
+          8
+        ],
+        "root": 0
+      },
+      "speed": 4.7,
+      "t0": 6.983401360544218,
+      "t1": 11.789931972789114,
+      "techniques": [
+        {
+          "count": 1,
+          "id": "bend"
+        }
+      ],
+      "under": [
+        "C",
+        "C",
+        "G",
+        "G",
+        "G",
+        "G",
+        "G",
+        "G",
+        "G",
+        "Am",
+        "Am",
+        "Am",
+        "Am",
+        "Am"
+      ],
+      "variations": [
+        "Same notes, new place: play it 12 frets higher (same shape, one octave up).",
+        "New key: move the whole shape 5 frets down to play it in G major. Same fingering, new key.",
+        "Rhythm swap: play the same notes as straight 16ths. The accents land on different notes and it becomes a new lick.",
+        "Call and answer: play the phrase, then make up a 2-beat reply that ends on the root. Do this three times without repeating a reply.",
+        "Cut it down: play only the first and last two notes, keeping the rhythm. That skeleton is the musical idea; everything else decorates it."
+      ]
+    },
+    {
+      "_strings": [
+        3,
+        2,
+        1,
+        0
+      ],
+      "chunks": [
+        {
+          "from": 0,
+          "to": 1
+        },
+        {
+          "from": 1,
+          "to": 7
+        },
+        {
+          "from": 7,
+          "to": 13
+        },
+        {
+          "from": 13,
+          "to": 20
+        }
+      ],
+      "conf": 0.73,
+      "degrees": [
+        "3",
+        "3",
+        "4",
+        "4",
+        "1",
+        "4",
+        "1",
+        "7",
+        "1",
+        "1",
+        "5",
+        "1",
+        "5",
+        "♭5",
+        "5",
+        "5",
+        "2",
+        "5",
+        "2",
+        "♭6"
+      ],
+      "difficulty": 1,
+      "drills": [
+        "Chunk drill: loop each chunk at 50 BPM until 3 clean takes in a row, then join two chunks."
+      ],
+      "echoes": [
+        0,
+        1
+      ],
+      "fn": [
+        "ct",
+        "ct",
+        "ct",
+        "ct",
+        "ct",
+        "ct",
+        "ct",
+        "appr",
+        "ct",
+        "ct",
+        "ct",
+        "ct",
+        "ct",
+        "appr",
+        "ct",
+        "ct",
+        "ct",
+        "ct",
+        "ct",
+        "col"
+      ],
+      "id": "pn30",
+      "index": 2,
+      "insight": [
+        "Lives in C major scale (Ionian) (C D E F G A B): bright and resolved. Here it uses 1, 2, 3, 4, 5 and 7.",
+        "G♭ (♭5) is a chromatic approach, a half step into the next note: the ♭5 blue note, tension you pass through.",
+        "A♭ (♭6) is a colour note: the ♭6, natural-minor darkness.",
+        "Over Am, F, C and G: 12 of 12 notes on the beat are chord tones (5, R, 8 of the chord underneath), so the line spells out the harmony.",
+        "It ends on the ♭9 of G (A♭).",
+        "2 approach notes lean into the next chord by a step.",
+        "Starts on 3 (E) and lands on ♭6 (A♭): natural-minor drama, wants to fall to the 5.",
+        "The note that rings longest is 4 (F): suspense that wants to fall to the 3 or rise to the 5.",
+        "37% of the moves are steps (2 frets or less). The widest move is an octave down.",
+        "Rhythm: mostly 8th notes, starting right on the beat.",
+        "Position: frets 1–5 on the G, D, A and E strings.",
+        "A sequence: the same 6-note shape (E–F–F–C–F–C) moved to new starting notes 3×.",
+        "Shares a run of notes with phrase 1 and 2, so learning one helps with the other."
+      ],
+      "mnemonics": [
+        {
+          "kind": "story",
+          "label": "Story",
+          "text": "Sunshine → Lift → Home → Pillar → Dark cloud  (3 → 4 → 1 → 5 → ♭6)"
+        },
+        {
+          "kind": "chant",
+          "label": "Sing the numbers",
+          "text": "3 3 4 4 1 4 1 7 1 1 5 1 5 ♭5 5 5 …"
+        },
+        {
+          "kind": "rhythm",
+          "label": "Say the rhythm",
+          "text": "ta-·-·-·-·-ka-·-· | Tea | Cof-fee | Tea | Cof-fee | Tea"
+        },
+        {
+          "kind": "shape",
+          "label": "Hand map",
+          "text": "One hand position: index finger at fret 1, reaching up to 5. First note: D string, fret 2."
+        },
+        {
+          "kind": "interval",
+          "label": "Signature leap",
+          "text": "perfect 5th up: sounds like \"Twinkle Twinkle Little Star\" (twin-kle LIT-). On the neck: 7 frets up the same string, or the next thinner string, 2 frets up (the power-chord shape)."
+        }
+      ],
+      "motif": {
+        "kind": "sequence",
+        "len": 6,
+        "reps": 3,
+        "start": 1
+      },
+      "name": "Falling sequence",
+      "names": [
+        "E",
+        "E",
+        "F",
+        "F",
+        "C",
+        "F",
+        "C",
+        "B",
+        "C",
+        "C",
+        "G",
+        "C",
+        "G",
+        "G♭",
+        "G",
+        "G",
+        "D",
+        "G",
+        "D",
+        "A♭"
+      ],
+      "nickname": "The Staircase",
+      "noteIdx": [
+        30,
+        31,
+        32,
+        33,
+        34,
+        35,
+        36,
+        37,
+        38,
+        39,
+        40,
+        41,
+        42,
+        43,
+        44,
+        45,
+        46,
+        47,
+        48,
+        49
+      ],
+      "position": {
+        "hi": 5,
+        "lo": 1
+      },
+      "rhythm": [
+        {
+          "beat": 20,
+          "slots": [
+            0,
+            null,
+            null,
+            null,
+            null,
+            1,
+            null,
+            null
+          ],
+          "sub": 8,
+          "syllables": "ta · · · · ka · ·"
+        },
+        {
+          "beat": 21,
+          "slots": [
+            2
+          ],
+          "sub": 1,
+          "syllables": "ta",
+          "word": "Tea"
+        },
+        {
+          "beat": 22,
+          "slots": [
+            3,
+            4
+          ],
+          "sub": 2,
+          "syllables": "ta di",
+          "word": "Cof-fee"
+        },
+        {
+          "beat": 23,
+          "slots": [
+            5
+          ],
+          "sub": 1,
+          "syllables": "ta",
+          "word": "Tea"
+        },
+        {
+          "beat": 24,
+          "slots": [
+            6,
+            7
+          ],
+          "sub": 2,
+          "syllables": "ta di",
+          "word": "Cof-fee"
+        },
+        {
+          "beat": 25,
+          "slots": [
+            8
+          ],
+          "sub": 1,
+          "syllables": "ta",
+          "word": "Tea"
+        },
+        {
+          "beat": 26,
+          "slots": [
+            9,
+            10
+          ],
+          "sub": 2,
+          "syllables": "ta di",
+          "word": "Cof-fee"
+        },
+        {
+          "beat": 27,
+          "slots": [
+            11
+          ],
+          "sub": 1,
+          "syllables": "ta",
+          "word": "Tea"
+        },
+        {
+          "beat": 28,
+          "slots": [
+            12,
+            13
+          ],
+          "sub": 2,
+          "syllables": "ta di",
+          "word": "Cof-fee"
+        },
+        {
+          "beat": 29,
+          "slots": [
+            null,
+            14,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          "sub": 8,
+          "syllables": "· ka · · · · · ·"
+        },
+        {
+          "beat": 30,
+          "slots": [
+            15,
+            16
+          ],
+          "sub": 2,
+          "syllables": "ta di",
+          "word": "Cof-fee"
+        },
+        {
+          "beat": 31,
+          "slots": [
+            17
+          ],
+          "sub": 1,
+          "syllables": "ta",
+          "word": "Tea"
+        },
+        {
+          "beat": 32,
+          "slots": [
+            18,
+            null,
+            null,
+            null,
+            null,
+            19,
+            null,
+            null
+          ],
+          "sub": 8,
+          "syllables": "ta · · · · ka · ·"
+        }
+      ],
+      "roles": [
+        "5",
+        "5",
+        "R",
+        "R",
+        "5",
+        "8",
+        "5",
+        "♭5",
+        "R",
+        "R",
+        "5",
+        "8",
+        "5",
+        "♭5",
+        "R",
+        "R",
+        "5",
+        "8",
+        "5",
+        "♭9"
+      ],
+      "scale": {
+        "coverage": 0.922,
+        "id": "ionian",
+        "name": "major scale (Ionian)",
+        "outside": [
+          6,
+          8
+        ],
+        "root": 0
+      },
+      "speed": 2.6,
+      "t0": 11.789931972789114,
+      "t1": 19.568616780045353,
+      "techniques": [],
+      "under": [
+        "Am",
+        "Am",
+        "F",
+        "F",
+        "F",
+        "F",
+        "F",
+        "F",
+        "C",
+        "C",
+        "C",
+        "C",
+        "C",
+        "C",
+        "G",
+        "G",
+        "G",
+        "G",
+        "G",
+        "G"
+      ],
+      "variations": [
+        "Same notes, new place: play it 12 frets higher (same shape, one octave up).",
+        "New key: move the whole shape 5 frets down to play it in G major. Same fingering, new key.",
+        "Rhythm swap: play the same notes as triplets. The accents land on different notes and it becomes a new lick.",
+        "Call and answer: play the phrase, then make up a 2-beat reply that ends on the root. Do this three times without repeating a reply.",
+        "Cut it down: play only the first and last two notes, keeping the rhythm. That skeleton is the musical idea; everything else decorates it."
+      ]
+    }
+  ],
+  "span": {
+    "hi": 5,
+    "lo": 2
+  },
+  "techniques": [
+    {
+      "count": 1,
+      "id": "bend"
+    }
+  ],
+  "tuning": {
+    "id": "bass",
+    "name": "Bass, standard E",
+    "strings": [
+      28,
+      33,
+      38,
+      43
+    ]
+  }
+}

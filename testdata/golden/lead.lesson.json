@@ -1,0 +1,1399 @@
+{
+  "difficulty": 3,
+  "grid": {
+    "beats": [
+      -0.2786,
+      0.3193,
+      0.9927,
+      1.5906,
+      2.1885,
+      2.7864,
+      3.3901,
+      3.988,
+      4.5917,
+      5.1897,
+      5.7934,
+      6.3913,
+      6.9892,
+      7.5871,
+      8.1908,
+      8.7888,
+      9.3925,
+      9.9904,
+      10.5883,
+      11.192,
+      11.7899,
+      12.3937,
+      12.9916,
+      13.5895,
+      14.1932,
+      14.7911,
+      15.331,
+      15.9289
+    ],
+    "beatsPerBar": 4,
+    "bpm": 100.3,
+    "confidence": 0.86,
+    "downbeat": 1
+  },
+  "key": {
+    "alternatives": [
+      {
+        "quality": "major",
+        "score": 0.773,
+        "tonic": 9
+      },
+      {
+        "quality": "major",
+        "score": 0.486,
+        "tonic": 2
+      },
+      {
+        "quality": "minor",
+        "score": 0.375,
+        "tonic": 4
+      }
+    ],
+    "confidence": 0.68,
+    "flats": false,
+    "home": {
+      "coverage": 0.994,
+      "id": "minpent",
+      "name": "minor pentatonic",
+      "outside": [
+        1
+      ],
+      "root": 9
+    },
+    "pcWeights": [
+      0.0938,
+      0.0064,
+      0.0898,
+      0.0,
+      0.2436,
+      0.0,
+      0.0,
+      0.0988,
+      0.0,
+      0.4676,
+      0.0,
+      0.0
+    ],
+    "quality": "minor",
+    "tonic": 9
+  },
+  "map": [
+    {
+      "fret": 8,
+      "str": 4,
+      "w": 1.5499319727891157
+    },
+    {
+      "fret": 5,
+      "str": 4,
+      "w": 1.242267573696145
+    },
+    {
+      "fret": 5,
+      "str": 5,
+      "w": 2.0027210884353743
+    },
+    {
+      "fret": 8,
+      "str": 5,
+      "w": 0.7604535147392292
+    },
+    {
+      "fret": 7,
+      "str": 3,
+      "w": 0.7256235827664399
+    },
+    {
+      "fret": 9,
+      "str": 3,
+      "w": 0.7198185941043085
+    },
+    {
+      "fret": 5,
+      "str": 3,
+      "w": 0.4818140589569161
+    },
+    {
+      "fret": 7,
+      "str": 2,
+      "w": 0.7430385487528345
+    },
+    {
+      "fret": 12,
+      "str": 5,
+      "w": 0.40634920634920635
+    },
+    {
+      "fret": 3,
+      "str": 4,
+      "w": 0.5456689342403628
+    },
+    {
+      "fret": 2,
+      "str": 3,
+      "w": 1.3467573696145125
+    },
+    {
+      "fret": 0,
+      "str": 3,
+      "w": 0.13931972789115646
+    },
+    {
+      "fret": 4,
+      "str": 1,
+      "w": 0.13351473922902496
+    },
+    {
+      "fret": 3,
+      "str": 1,
+      "w": 0.034829931972789115
+    },
+    {
+      "fret": 5,
+      "str": 1,
+      "w": 0.1509297052154195
+    }
+  ],
+  "overview": [
+    "Tonal centre: A minor. Home scale: A minor pentatonic, which covers 99% of the playing (by duration).",
+    "Colour notes outside the home scale: C♯ (3).",
+    "Techniques heard: 8 pull-offs, 6 hammer-ons, 4 vibratos, 4 taps, 1 bend, 1 release and 1 slide.",
+    "Tempo about 100 BPM, mixing straight 16ths with triplet runs.",
+    "Most of the playing sits between frets 3 and 9.",
+    "Hardest moment: phrase 3, \"The Typewriter\" (tapping triplets, difficulty 5/5)."
+  ],
+  "phrases": [
+    {
+      "_strings": [
+        5,
+        4
+      ],
+      "chunks": [
+        {
+          "from": 0,
+          "to": 7
+        }
+      ],
+      "conf": 0.84,
+      "degrees": [
+        "♭7",
+        "5",
+        "1",
+        "♭3",
+        "1",
+        "♭7",
+        "5"
+      ],
+      "difficulty": 3,
+      "drills": [
+        "Pitch-match the bend: play fret 10 (the target), then bend fret 8 until the two sound identical. Five times with the reference, five without.",
+        "Vibrato clock: hold fret 5 and pulse 3 wobbles per beat at 100.3 BPM (the recording's rate is about 5.7 per second, narrow).",
+        "Legato evenness: play the hammer/pull pairs as 16ths at 50 BPM; the hammered and pulled notes should be as loud as the picked ones."
+      ],
+      "echoes": [],
+      "fn": [
+        "col",
+        "ct",
+        "ct",
+        "col",
+        "ct",
+        "col",
+        "ct"
+      ],
+      "id": "pn0",
+      "index": 0,
+      "insight": [
+        "Lives in A minor pentatonic (A C D E G): the rock and blues workhorse: no wrong notes, tough and vocal. Here it uses 1, ♭3, 5 and ♭7.",
+        "Starts on ♭7 (G) and lands on 5 (E): strong and stable; a safe place to land.",
+        "The note that rings longest is ♭7 (G): the rock-and-blues 7th, pulling up to home.",
+        "Over A5: 2 of 2 notes on the beat are chord tones (R, 5 of the chord underneath), so the line spells out the harmony.",
+        "It ends on the 5th of A5 (E).",
+        "17% of the moves are steps (2 frets or less). The widest move is a perfect 4th up.",
+        "Rhythm: mostly 16th-note sextuplets, starting just after the beat (ka).",
+        "Position: frets 5–8 (box 1 of the minor-pentatonic shapes) on the e and B strings."
+      ],
+      "mnemonics": [
+        {
+          "kind": "story",
+          "label": "Story",
+          "text": "Bluesy pull → Pillar → Blue sigh → Pillar  (♭7 → 5 → ♭3 → 5)"
+        },
+        {
+          "kind": "chant",
+          "label": "Sing the numbers",
+          "text": "♭7 5 1 ♭3 1 ♭7 5"
+        },
+        {
+          "kind": "rhythm",
+          "label": "Say the rhythm",
+          "text": "·-va-·-·-·-· | ·-di | Wa-ter-mel-on | Tea"
+        },
+        {
+          "kind": "shape",
+          "label": "Hand map",
+          "text": "One hand position: index finger at fret 5, reaching up to 8. First note: B string, fret 8."
+        },
+        {
+          "kind": "interval",
+          "label": "Signature leap",
+          "text": "minor 3rd down: sounds like \"Hey Jude\" (HEY-JUDE). On the neck: 3 frets down the same string, or the next thicker string, 2 frets up. Across the G and B strings, go one more fret down."
+        }
+      ],
+      "name": "Minor pent. phrase",
+      "names": [
+        "G",
+        "E",
+        "A",
+        "C",
+        "A",
+        "G",
+        "E"
+      ],
+      "nickname": "The Arch",
+      "noteIdx": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "position": {
+        "box": "box 1",
+        "hi": 8,
+        "lo": 5
+      },
+      "rhythm": [
+        {
+          "beat": 1,
+          "slots": [
+            null,
+            0,
+            null,
+            null,
+            null,
+            null
+          ],
+          "sub": 6,
+          "syllables": "· va · · · ·"
+        },
+        {
+          "beat": 2,
+          "slots": [
+            null,
+            1
+          ],
+          "sub": 2,
+          "syllables": "· di"
+        },
+        {
+          "beat": 3,
+          "slots": [
+            2,
+            3,
+            4,
+            5
+          ],
+          "sub": 4,
+          "syllables": "ta ka di mi",
+          "word": "Wa-ter-mel-on"
+        },
+        {
+          "beat": 4,
+          "slots": [
+            6
+          ],
+          "sub": 1,
+          "syllables": "ta",
+          "word": "Tea"
+        }
+      ],
+      "roles": [
+        "♭7",
+        "5",
+        "R",
+        "♭3",
+        "R",
+        "♭7",
+        "5"
+      ],
+      "scale": {
+        "coverage": 1.0,
+        "id": "minpent",
+        "name": "minor pentatonic",
+        "outside": [],
+        "root": 9
+      },
+      "speed": 6.7,
+      "t0": 0.3947392290249433,
+      "t1": 2.7399546485260773,
+      "techniques": [
+        {
+          "count": 2,
+          "id": "pull"
+        },
+        {
+          "count": 1,
+          "id": "bend"
+        },
+        {
+          "count": 1,
+          "id": "release"
+        },
+        {
+          "count": 1,
+          "id": "hammer"
+        },
+        {
+          "count": 1,
+          "id": "vibrato"
+        }
+      ],
+      "under": [
+        "A5",
+        "A5",
+        "A5",
+        "A5",
+        "A5",
+        "A5",
+        "A5"
+      ],
+      "variations": [
+        "Same notes, new place: play it 12 frets higher (same shape, one octave up).",
+        "New key: move the whole shape 5 frets down to play it in E minor. Same fingering, new key.",
+        "Rhythm swap: play the same notes as straight 16ths. The accents land on different notes and it becomes a new lick.",
+        "Call and answer: play the phrase, then make up a 2-beat reply that ends on the root. Do this three times without repeating a reply.",
+        "Cut it down: play only the first and last two notes, keeping the rhythm. That skeleton is the musical idea; everything else decorates it."
+      ]
+    },
+    {
+      "_strings": [
+        5,
+        4,
+        3,
+        2
+      ],
+      "chunks": [
+        {
+          "from": 0,
+          "to": 3
+        },
+        {
+          "from": 3,
+          "to": 6
+        },
+        {
+          "from": 6,
+          "to": 9
+        },
+        {
+          "from": 9,
+          "to": 13
+        }
+      ],
+      "conf": 0.92,
+      "degrees": [
+        "♭3",
+        "1",
+        "♭7",
+        "1",
+        "♭7",
+        "5",
+        "♭7",
+        "5",
+        "4",
+        "5",
+        "4",
+        "♭3",
+        "1"
+      ],
+      "difficulty": 2,
+      "drills": [
+        "Vibrato clock: hold fret 7 and pulse 4 wobbles per beat at 100.3 BPM (the recording's rate is about 6.2 per second, narrow)."
+      ],
+      "echoes": [],
+      "fn": [
+        "ct",
+        "col",
+        "ct",
+        "nb",
+        "ct",
+        "ct",
+        "ct",
+        "ct",
+        "nb",
+        "ct",
+        "pass",
+        "ct",
+        "ct"
+      ],
+      "id": "pn7",
+      "index": 1,
+      "insight": [
+        "Lives in A minor pentatonic (A C D E G): the rock and blues workhorse: no wrong notes, tough and vocal. Here it uses 1, ♭3, 4, 5 and ♭7.",
+        "Starts on ♭3 (C) and lands on 1 (A): total rest, the end of the sentence.",
+        "58% of the moves are steps (2 frets or less). The widest move is a minor 3rd down.",
+        "Over C and D5: 4 of 5 notes on the beat are chord tones (8, 5, 3 of the chord underneath), so the line spells out the harmony.",
+        "It ends on the 5th of D5 (A).",
+        "Rhythm: mostly 8th-note triplets, starting right on the beat.",
+        "Position: frets 5–9 (box 1 of the minor-pentatonic shapes) on the e, B, G and D strings."
+      ],
+      "mnemonics": [
+        {
+          "kind": "story",
+          "label": "Story",
+          "text": "Blue sigh → Bluesy pull → Pillar → Lift → Home  (♭3 → ♭7 → 5 → 4 → 1)"
+        },
+        {
+          "kind": "chant",
+          "label": "Sing the numbers",
+          "text": "♭3 1 ♭7 1 ♭7 5 ♭7 5 4 5 4 ♭3 1"
+        },
+        {
+          "kind": "rhythm",
+          "label": "Say the rhythm",
+          "text": "Straw-ber-ry | Straw-ber-ry | Straw-ber-ry | Straw-ber-ry | Tea"
+        },
+        {
+          "kind": "shape",
+          "label": "Hand map",
+          "text": "One hand position: index finger at fret 5, reaching up to 9. First note: e string, fret 8."
+        },
+        {
+          "kind": "interval",
+          "label": "Signature leap",
+          "text": "minor 3rd down: sounds like \"Hey Jude\" (HEY-JUDE). On the neck: 3 frets down the same string, or the next thicker string, 2 frets up. Across the G and B strings, go one more fret down."
+        }
+      ],
+      "name": "Scale run down",
+      "names": [
+        "C",
+        "A",
+        "G",
+        "A",
+        "G",
+        "E",
+        "G",
+        "E",
+        "D",
+        "E",
+        "D",
+        "C",
+        "A"
+      ],
+      "nickname": "The Landslide",
+      "noteIdx": [
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19
+      ],
+      "position": {
+        "box": "box 1",
+        "hi": 9,
+        "lo": 5
+      },
+      "rhythm": [
+        {
+          "beat": 5,
+          "slots": [
+            0,
+            1,
+            2
+          ],
+          "sub": 3,
+          "syllables": "ta ki da",
+          "word": "Straw-ber-ry"
+        },
+        {
+          "beat": 6,
+          "slots": [
+            3,
+            4,
+            5
+          ],
+          "sub": 3,
+          "syllables": "ta ki da",
+          "word": "Straw-ber-ry"
+        },
+        {
+          "beat": 7,
+          "slots": [
+            6,
+            7,
+            8
+          ],
+          "sub": 3,
+          "syllables": "ta ki da",
+          "word": "Straw-ber-ry"
+        },
+        {
+          "beat": 8,
+          "slots": [
+            9,
+            10,
+            11
+          ],
+          "sub": 3,
+          "syllables": "ta ki da",
+          "word": "Straw-ber-ry"
+        },
+        {
+          "beat": 9,
+          "slots": [
+            12
+          ],
+          "sub": 1,
+          "syllables": "ta",
+          "word": "Tea"
+        }
+      ],
+      "roles": [
+        "8",
+        "6",
+        "5",
+        "6",
+        "5",
+        "3",
+        "5",
+        "3",
+        "9",
+        "3",
+        "9",
+        "R",
+        "5"
+      ],
+      "scale": {
+        "coverage": 1.0,
+        "id": "minpent",
+        "name": "minor pentatonic",
+        "outside": [],
+        "root": 9
+      },
+      "speed": 5.1,
+      "t0": 2.7921995464852607,
+      "t1": 5.944308390022676,
+      "techniques": [
+        {
+          "count": 1,
+          "id": "vibrato"
+        }
+      ],
+      "under": [
+        "C",
+        "C",
+        "C",
+        "C",
+        "C",
+        "C",
+        "C",
+        "C",
+        "C",
+        "C",
+        "C",
+        "C",
+        "D5"
+      ],
+      "variations": [
+        "Same notes, new place: play it 12 frets higher (same shape, one octave up).",
+        "New key: move the whole shape 5 frets down to play it in E minor. Same fingering, new key.",
+        "Rhythm swap: play the same notes as straight 16ths. The accents land on different notes and it becomes a new lick.",
+        "Call and answer: play the phrase, then make up a 2-beat reply that ends on the root. Do this three times without repeating a reply.",
+        "Cut it down: play only the first and last two notes, keeping the rhythm. That skeleton is the musical idea; everything else decorates it."
+      ]
+    },
+    {
+      "_strings": [
+        5,
+        3
+      ],
+      "chunks": [
+        {
+          "from": 0,
+          "to": 2
+        },
+        {
+          "from": 2,
+          "to": 5
+        },
+        {
+          "from": 5,
+          "to": 8
+        },
+        {
+          "from": 8,
+          "to": 11
+        },
+        {
+          "from": 11,
+          "to": 15
+        }
+      ],
+      "conf": 0.6,
+      "degrees": [
+        "4",
+        "5",
+        "5",
+        "1",
+        "♭3",
+        "5",
+        "1",
+        "♭3",
+        "5",
+        "1",
+        "♭3",
+        "5",
+        "1",
+        "♭3",
+        "1"
+      ],
+      "difficulty": 5,
+      "drills": [
+        "Vibrato clock: hold fret 9 and pulse 4 wobbles per beat at 100.3 BPM (the recording's rate is about 6.6 per second, narrow).",
+        "Tapping loop: 12-5-8 as triplets at 50 BPM, 3 notes per click. Mute the lower strings with the fretting-hand palm; add speed only when every note is equally loud.",
+        "Slide landing: slide into the target and stop exactly on the click; no extra noise, no overshoot."
+      ],
+      "echoes": [],
+      "fn": [
+        "ct",
+        "ct",
+        "ct",
+        "ct",
+        "col",
+        "ct",
+        "ct",
+        "col",
+        "ct",
+        "ct",
+        "col",
+        "ct",
+        "ct",
+        "col",
+        "ct"
+      ],
+      "id": "pn20",
+      "index": 2,
+      "insight": [
+        "Lives in A minor pentatonic (A C D E G): the rock and blues workhorse: no wrong notes, tough and vocal. Here it uses 1, ♭3, 4 and 5.",
+        "Starts on 4 (D) and lands on 1 (A): total rest, the end of the sentence.",
+        "7% of the moves are steps (2 frets or less). The widest move is an octave up.",
+        "Over D5, Dsus2 and A5: 3 of 3 notes on the beat are chord tones (9, 5, 8 of the chord underneath), so the line spells out the harmony.",
+        "It ends on the root of A5 (A).",
+        "Rhythm: mostly 16th-note sextuplets, starting on the \"and\".",
+        "Position: frets 5–9 (box 1 of the minor-pentatonic shapes) on the e and G strings.",
+        "Built from one 3-note cell (E–A–C) played 4× in a row: learn the cell and you know 80% of the phrase."
+      ],
+      "mnemonics": [
+        {
+          "kind": "story",
+          "label": "Story",
+          "text": "Lift → Pillar → Home → Pillar → Home  (4 → 5 → 1 → 5 → 1)"
+        },
+        {
+          "kind": "chant",
+          "label": "Sing the numbers",
+          "text": "4 5, then (5 1 ♭3) ×4, then 1"
+        },
+        {
+          "kind": "rhythm",
+          "label": "Say the rhythm",
+          "text": "·-di | ·-ka-·-·-·-·-·-· | Straw-ber-ry straw-ber-ry | Straw-ber-ry straw-ber-ry | Tea"
+        },
+        {
+          "kind": "shape",
+          "label": "Hand pattern",
+          "text": "T12 P5 H8 on the e string: \"tap, pull, hammer\". The fretting hand stays put; only the tapping finger travels."
+        },
+        {
+          "kind": "interval",
+          "label": "Signature leap",
+          "text": "perfect 5th down: sounds like \"The Flintstones\" theme (FLINT-STONES). On the neck: 7 frets down the same string, or the next thicker string, 2 frets down (the power-chord shape). Across the G and B strings, go one more fret down."
+        }
+      ],
+      "motif": {
+        "kind": "repeat",
+        "len": 3,
+        "reps": 4,
+        "start": 2
+      },
+      "name": "Tapping triplets",
+      "names": [
+        "D",
+        "E",
+        "E",
+        "A",
+        "C",
+        "E",
+        "A",
+        "C",
+        "E",
+        "A",
+        "C",
+        "E",
+        "A",
+        "C",
+        "A"
+      ],
+      "nickname": "The Typewriter",
+      "noteIdx": [
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+        31,
+        32,
+        33,
+        34
+      ],
+      "position": {
+        "box": "box 1",
+        "hi": 9,
+        "lo": 5
+      },
+      "rhythm": [
+        {
+          "beat": 10,
+          "slots": [
+            null,
+            0
+          ],
+          "sub": 2,
+          "syllables": "· di"
+        },
+        {
+          "beat": 11,
+          "slots": [
+            null,
+            1,
+            null,
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          "sub": 8,
+          "syllables": "· ka · · · · · ·"
+        },
+        {
+          "beat": 12,
+          "slots": [
+            2,
+            3,
+            4,
+            5,
+            6,
+            7
+          ],
+          "sub": 6,
+          "syllables": "ta va ki di da ma",
+          "word": "Straw-ber-ry straw-ber-ry"
+        },
+        {
+          "beat": 13,
+          "slots": [
+            8,
+            9,
+            10,
+            11,
+            12,
+            13
+          ],
+          "sub": 6,
+          "syllables": "ta va ki di da ma",
+          "word": "Straw-ber-ry straw-ber-ry"
+        },
+        {
+          "beat": 14,
+          "slots": [
+            14
+          ],
+          "sub": 1,
+          "syllables": "ta",
+          "word": "Tea"
+        }
+      ],
+      "roles": [
+        "R",
+        "9",
+        "9",
+        "5",
+        "♭7",
+        "9",
+        "5",
+        "♭7",
+        "5",
+        "8",
+        "♭3",
+        "5",
+        "8",
+        "♭3",
+        "8"
+      ],
+      "scale": {
+        "coverage": 1.0,
+        "id": "minpent",
+        "name": "minor pentatonic",
+        "outside": [],
+        "root": 9
+      },
+      "speed": 10.1,
+      "t0": 6.095238095238095,
+      "t1": 9.108027210884355,
+      "techniques": [
+        {
+          "count": 5,
+          "id": "pull"
+        },
+        {
+          "count": 4,
+          "id": "tap"
+        },
+        {
+          "count": 4,
+          "id": "hammer"
+        },
+        {
+          "count": 2,
+          "id": "vibrato"
+        },
+        {
+          "count": 1,
+          "id": "slide"
+        }
+      ],
+      "under": [
+        "D5",
+        "Dsus2",
+        "Dsus2",
+        "Dsus2",
+        "Dsus2",
+        "Dsus2",
+        "Dsus2",
+        "Dsus2",
+        "A5",
+        "A5",
+        "A5",
+        "A5",
+        "A5",
+        "A5",
+        "A5"
+      ],
+      "variations": [
+        "Same notes, new place: play it 12 frets higher (same shape, one octave up).",
+        "New key: move the whole shape 5 frets down to play it in E minor. Same fingering, new key.",
+        "Rhythm swap: play the same notes as straight 16ths. The accents land on different notes and it becomes a new lick.",
+        "Call and answer: play the phrase, then make up a 2-beat reply that ends on the root. Do this three times without repeating a reply.",
+        "Cut it down: play only the first and last two notes, keeping the rhythm. That skeleton is the musical idea; everything else decorates it."
+      ]
+    },
+    {
+      "_strings": [
+        4,
+        3
+      ],
+      "chunks": [
+        {
+          "from": 0,
+          "to": 3
+        },
+        {
+          "from": 3,
+          "to": 6
+        }
+      ],
+      "conf": 0.91,
+      "degrees": [
+        "4",
+        "♭3",
+        "1",
+        "♭7",
+        "1",
+        "1"
+      ],
+      "difficulty": 3,
+      "drills": [
+        "Silent pre-bend: bend fret 3 up a whole step without picking, check it against fret 5, then pick and release.",
+        "Legato evenness: play the hammer/pull pairs as 16ths at 50 BPM; the hammered and pulled notes should be as loud as the picked ones.",
+        "Dive control: dive over exactly one beat and come back over one beat; mute the other strings so only one note sings."
+      ],
+      "echoes": [],
+      "fn": [
+        "col",
+        "col",
+        "ct",
+        "nb",
+        "ct",
+        "ct"
+      ],
+      "id": "pn35",
+      "index": 3,
+      "insight": [
+        "Lives in A minor pentatonic (A C D E G): the rock and blues workhorse: no wrong notes, tough and vocal. Here it uses 1, ♭3, 4 and ♭7.",
+        "Starts on 4 (D) and lands on 1 (A): total rest, the end of the sentence.",
+        "80% of the moves are steps (2 frets or less). The widest move is a minor 3rd down.",
+        "Over A5: 0 of 3 notes on the beat are chord tones, so the line floats over the harmony with tension notes.",
+        "It ends on the root of A5 (A).",
+        "Rhythm: mostly 8th notes, starting right on the beat.",
+        "Position: frets 2–5 (box 5 of the minor-pentatonic shapes) on the B and G strings."
+      ],
+      "mnemonics": [
+        {
+          "kind": "story",
+          "label": "Story",
+          "text": "Lift → Bluesy pull → Home  (4 → ♭7 → 1)"
+        },
+        {
+          "kind": "chant",
+          "label": "Sing the numbers",
+          "text": "4 ♭3 1 ♭7 1 1"
+        },
+        {
+          "kind": "rhythm",
+          "label": "Say the rhythm",
+          "text": "Tea | Cof-fee | ta-ka-di-·"
+        },
+        {
+          "kind": "shape",
+          "label": "Hand map",
+          "text": "One hand position: index finger at fret 2, reaching up to 5. First note: B string, fret 3."
+        },
+        {
+          "kind": "interval",
+          "label": "Signature leap",
+          "text": "minor 3rd down: sounds like \"Hey Jude\" (HEY-JUDE). On the neck: 3 frets down the same string, or the next thicker string, 2 frets up. Across the G and B strings, go one more fret down."
+        }
+      ],
+      "name": "Scale run down",
+      "names": [
+        "D",
+        "C",
+        "A",
+        "G",
+        "A",
+        "A"
+      ],
+      "nickname": "The Landslide II",
+      "noteIdx": [
+        35,
+        36,
+        37,
+        38,
+        39,
+        40
+      ],
+      "position": {
+        "box": "box 5",
+        "hi": 5,
+        "lo": 2
+      },
+      "rhythm": [
+        {
+          "beat": 17,
+          "slots": [
+            0
+          ],
+          "sub": 1,
+          "syllables": "ta",
+          "word": "Tea"
+        },
+        {
+          "beat": 18,
+          "slots": [
+            1,
+            2
+          ],
+          "sub": 2,
+          "syllables": "ta di",
+          "word": "Cof-fee"
+        },
+        {
+          "beat": 19,
+          "slots": [
+            3,
+            4,
+            5,
+            null
+          ],
+          "sub": 4,
+          "syllables": "ta ka di ·"
+        }
+      ],
+      "roles": [
+        "4",
+        "♭3",
+        "R",
+        "♭7",
+        "R",
+        "R"
+      ],
+      "scale": {
+        "coverage": 1.0,
+        "id": "minpent",
+        "name": "minor pentatonic",
+        "outside": [],
+        "root": 9
+      },
+      "speed": 5.1,
+      "t0": 9.996190476190478,
+      "t1": 12.405260770975058,
+      "techniques": [
+        {
+          "count": 1,
+          "id": "prebend"
+        },
+        {
+          "count": 1,
+          "id": "hammer"
+        },
+        {
+          "count": 1,
+          "id": "dive"
+        }
+      ],
+      "under": [
+        "A5",
+        "A5",
+        "A5",
+        "A5",
+        "A5",
+        "A5"
+      ],
+      "variations": [
+        "Same notes, new place: play it 12 frets higher (same shape, one octave up).",
+        "New key: move the whole shape 5 frets down to play it in E minor. Same fingering, new key.",
+        "Rhythm swap: play the same notes as triplets. The accents land on different notes and it becomes a new lick.",
+        "Call and answer: play the phrase, then make up a 2-beat reply that ends on the root. Do this three times without repeating a reply.",
+        "Cut it down: play only the first and last two notes, keeping the rhythm. That skeleton is the musical idea; everything else decorates it."
+      ]
+    },
+    {
+      "_strings": [
+        1
+      ],
+      "chunks": [
+        {
+          "from": 0,
+          "to": 5
+        }
+      ],
+      "conf": 0.14,
+      "degrees": [
+        "3",
+        "3",
+        "3",
+        "3",
+        "♭3"
+      ],
+      "difficulty": 5,
+      "drills": [
+        "Legato evenness: play the hammer/pull pairs as 16ths at 50 BPM; the hammered and pulled notes should be as loud as the picked ones."
+      ],
+      "echoes": [],
+      "fn": [
+        "col",
+        "nb",
+        "nb",
+        "col",
+        "ct"
+      ],
+      "id": "pn42",
+      "index": 4,
+      "insight": [
+        "Lives in A major blues scale (A B C C♯ E F♯): major pentatonic with the ♭3 slipping into the 3: Southern rock in one move. Here it uses ♭3.",
+        "Starts on 3 (C♯) and lands on ♭3 (C): the minor colour; sad, tough and vocal.",
+        "100% of the moves are steps (2 frets or less).",
+        "It ends on the root of C5 (C).",
+        "Rhythm: mostly 32nd notes, starting just after the beat (di).",
+        "Position: frets 3–4 (box 5 of the minor-pentatonic shapes) on the A string."
+      ],
+      "mnemonics": [
+        {
+          "kind": "story",
+          "label": "Story",
+          "text": "Sunshine → Blue sigh  (3 → ♭3)"
+        },
+        {
+          "kind": "chant",
+          "label": "Sing the numbers",
+          "text": "3 3 3 3 ♭3"
+        },
+        {
+          "kind": "rhythm",
+          "label": "Say the rhythm",
+          "text": "·-·-di-mi-ta-ka-·-·"
+        },
+        {
+          "kind": "shape",
+          "label": "Hand map",
+          "text": "One hand position: index finger at fret 3, reaching up to 4. First note: A string, fret 4."
+        }
+      ],
+      "name": "Major blues phrase",
+      "names": [
+        "C♯",
+        "C♯",
+        "C♯",
+        "C♯",
+        "C"
+      ],
+      "nickname": "The Hover",
+      "noteIdx": [
+        41,
+        42,
+        43,
+        44,
+        45
+      ],
+      "position": {
+        "box": "box 5",
+        "hi": 4,
+        "lo": 3
+      },
+      "rhythm": [
+        {
+          "beat": 21,
+          "slots": [
+            null,
+            null,
+            1,
+            2,
+            3,
+            4,
+            null,
+            null
+          ],
+          "sub": 8,
+          "syllables": "· · di mi ta ka · ·"
+        }
+      ],
+      "roles": [
+        "♭9",
+        "♭9",
+        "♭9",
+        "♭9",
+        "R"
+      ],
+      "scale": {
+        "coverage": 1.0,
+        "id": "majblues",
+        "name": "major blues scale",
+        "outside": [],
+        "root": 9
+      },
+      "speed": 17.2,
+      "t0": 12.509750566893425,
+      "t1": 12.776780045351474,
+      "techniques": [
+        {
+          "count": 1,
+          "id": "pull"
+        }
+      ],
+      "under": [
+        "C5",
+        "C5",
+        "C5",
+        "C5",
+        "C5"
+      ],
+      "variations": [
+        "Same notes, new place: play it 12 frets higher (same shape, one octave up).",
+        "New key: move the whole shape 5 frets down to play it in E minor. Same fingering, new key.",
+        "Rhythm swap: play the same notes as triplets. The accents land on different notes and it becomes a new lick.",
+        "Call and answer: play the phrase, then make up a 2-beat reply that ends on the root. Do this three times without repeating a reply.",
+        "Cut it down: play only the first and last two notes, keeping the rhythm. That skeleton is the musical idea; everything else decorates it."
+      ]
+    },
+    {
+      "_strings": [
+        1
+      ],
+      "chunks": [
+        {
+          "from": 0,
+          "to": 2
+        }
+      ],
+      "conf": 0.23,
+      "degrees": [
+        "4",
+        "4"
+      ],
+      "difficulty": 1,
+      "drills": [
+        "Chunk drill: loop each chunk at 50 BPM until 3 clean takes in a row, then join two chunks."
+      ],
+      "echoes": [],
+      "fn": [
+        "ct",
+        "ct"
+      ],
+      "id": "pn47",
+      "index": 5,
+      "insight": [
+        "Lives in A minor pentatonic (A C D E G): the rock and blues workhorse: no wrong notes, tough and vocal. Here it uses 4.",
+        "Starts on 4 (D) and lands on 4 (D): suspense that wants to fall to the 3 or rise to the 5.",
+        "100% of the moves are steps (2 frets or less).",
+        "It ends on the root of D5 (D).",
+        "Rhythm: mostly 32nd notes, starting just after the beat (ka).",
+        "Position: frets 5–5 (box 1 of the minor-pentatonic shapes) on the A string."
+      ],
+      "mnemonics": [
+        {
+          "kind": "story",
+          "label": "Story",
+          "text": "Lift  (4)"
+        },
+        {
+          "kind": "chant",
+          "label": "Sing the numbers",
+          "text": "4 4"
+        },
+        {
+          "kind": "rhythm",
+          "label": "Say the rhythm",
+          "text": "·-ka-di-·-·-·-·-·"
+        },
+        {
+          "kind": "shape",
+          "label": "Hand map",
+          "text": "One hand position: index finger at fret 5. First note: A string, fret 5."
+        }
+      ],
+      "name": "Minor pent. phrase",
+      "names": [
+        "D",
+        "D"
+      ],
+      "nickname": "The Hover II",
+      "noteIdx": [
+        46,
+        47
+      ],
+      "position": {
+        "box": "box 1",
+        "hi": 5,
+        "lo": 5
+      },
+      "rhythm": [
+        {
+          "beat": 25,
+          "slots": [
+            null,
+            0,
+            1,
+            null,
+            null,
+            null,
+            null,
+            null
+          ],
+          "sub": 8,
+          "syllables": "· ka di · · · · ·"
+        }
+      ],
+      "roles": [
+        "R",
+        "R"
+      ],
+      "scale": {
+        "coverage": 1.0,
+        "id": "minpent",
+        "name": "minor pentatonic",
+        "outside": [],
+        "root": 9
+      },
+      "speed": 0.0,
+      "t0": 14.837551020408164,
+      "t1": 14.988480725623583,
+      "techniques": [],
+      "under": [
+        "D5",
+        "D5"
+      ],
+      "variations": [
+        "Same notes, new place: play it 12 frets higher (same shape, one octave up).",
+        "New key: move the whole shape 5 frets down to play it in E minor. Same fingering, new key.",
+        "Rhythm swap: play the same notes as triplets. The accents land on different notes and it becomes a new lick.",
+        "Call and answer: play the phrase, then make up a 2-beat reply that ends on the root. Do this three times without repeating a reply."
+      ]
+    }
+  ],
+  "span": {
+    "hi": 9,
+    "lo": 3
+  },
+  "techniques": [
+    {
+      "count": 8,
+      "id": "pull"
+    },
+    {
+      "count": 6,
+      "id": "hammer"
+    },
+    {
+      "count": 4,
+      "id": "vibrato"
+    },
+    {
+      "count": 4,
+      "id": "tap"
+    },
+    {
+      "count": 1,
+      "id": "bend"
+    },
+    {
+      "count": 1,
+      "id": "release"
+    },
+    {
+      "count": 1,
+      "id": "slide"
+    },
+    {
+      "count": 1,
+      "id": "prebend"
+    },
+    {
+      "count": 1,
+      "id": "dive"
+    }
+  ],
+  "tuning": {
+    "id": "std",
+    "name": "Standard E",
+    "strings": [
+      40,
+      45,
+      50,
+      55,
+      59,
+      64
+    ]
+  }
+}

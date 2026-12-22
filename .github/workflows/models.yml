@@ -1,0 +1,155 @@
+# Builds the models Woodshed downloads, each from its authors' official checkpoint, and attaches
+# them to a release with their licence and build provenance. Run by hand; the app pins the result
+# by SHA-256.
+name: models
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to create
+        required: true
+        default: models-v4
+      model:
+        description: Which checkpoint to export
+        required: true
+        default: htdemucs_6s
+        type: choice
+        options: [htdemucs_6s, htdemucs, beat_this_small]
+
+permissions: {}
+
+jobs:
+  htdemucs:
+    if: inputs.model != 'beat_this_small'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: write      # create the release
+      id-token: write      # sign the provenance
+      attestations: write
+    env:
+      MODEL: ${{ inputs.model }}
+      # Meta's official checkpoints, pinned: six stems (adds guitar and piano), or four
+      CKPT_URL: ${{ inputs.model == 'htdemucs' && 'https://dl.fbaipublicfiles.com/demucs/hybrid_transformer/955717e8-8726e21a.th' || 'https://dl.fbaipublicfiles.com/demucs/hybrid_transformer/5c90dfd2-34c22ccb.th' }}
+      CKPT_SHA256: ${{ inputs.model == 'htdemucs' && '8726e21a993978c7ba086d3872e7608d7d5bfca646ca4aca459ffda844faa8b4' || '34c22ccb381c6f9fdbf324f04e1e2fe21aaaf293f5ded163a162697ff9a02ddd' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install the export tools
+        run: |
+          python -m pip install --upgrade pip
+          # the CPU build of torch only, from PyTorch's own index; the rest from PyPI
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "$(grep '^torch==' tools/models/requirements.txt)"
+          python -m pip install -r tools/models/requirements.txt
+      - name: Fetch the official checkpoint
+        run: curl -fsSL --proto '=https' -o model.th "$CKPT_URL"
+      - name: Export and check
+        run: |
+          mkdir dist
+          python -I tools/models/export_htdemucs.py model.th "dist/$MODEL.onnx" "$CKPT_SHA256" | tee export.log
+          cp tools/models/LICENSE-htdemucs dist/
+          (cd dist && sha256sum "$MODEL.onnx" > SHA256SUMS)
+          cat dist/SHA256SUMS
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/${{ inputs.model }}.onnx
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          {
+            echo "Hybrid Transformer Demucs ($MODEL), network core exported to ONNX for Woodshed's stem separation."
+            echo
+            echo "Built by the models workflow from Meta's official checkpoint ($CKPT_URL, SHA-256 $CKPT_SHA256)."
+            echo "Model: Défossez, Rouard et al., Meta AI, MIT licence (https://github.com/facebookresearch/demucs)."
+            echo "Check where it came from: gh attestation verify $MODEL.onnx --repo $REPO"
+            echo
+            echo '```'
+            cat export.log
+            echo '```'
+            echo
+            echo "The model's licence (LICENSE-htdemucs):"
+            echo
+            echo '```'
+            cat tools/models/LICENSE-htdemucs
+            echo '```'
+          } > notes.md
+          # --latest=false: "Latest" belongs to the app, whose download links rely on it
+          gh release create "$TAG" "dist/$MODEL.onnx" dist/LICENSE-htdemucs dist/SHA256SUMS --latest=false --title "Separation model ($TAG)" --notes-file notes.md --repo "$REPO"
+
+  beats:
+    if: inputs.model == 'beat_this_small'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write      # create the release
+      id-token: write      # sign the provenance
+      attestations: write
+    env:
+      # the authors' own checkpoint, pinned
+      CKPT_URL: https://cloud.cp.jku.at/public.php/dav/files/7ik4RrBKTS273gp/small0.ckpt
+      CKPT_SHA256: 6074be2c4d490c5f6101fcc374a1ec72ae93456e23bb6019783b849f5dc7d47b
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Install the export tools
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "$(grep '^torch==' tools/models/requirements-beats.txt)"
+          # the network's code only: its audio loading is not needed here
+          python -m pip install --no-deps "$(grep '^beat-this==' tools/models/requirements-beats.txt)"
+          grep -v '^beat-this==' tools/models/requirements-beats.txt > rest.txt
+          python -m pip install -r rest.txt
+      - name: Fetch the official checkpoint
+        run: curl -fsSL --proto '=https' --retry 3 -o model.ckpt "$CKPT_URL"
+      - name: Export and check
+        run: |
+          mkdir dist
+          python -I -W ignore tools/models/export_beats.py model.ckpt dist/beat_this_small.onnx "$CKPT_SHA256" 2> warnings.log | tee export.log || { cat warnings.log; exit 1; }
+          cp tools/models/LICENSE-beat-this dist/
+          (cd dist && sha256sum beat_this_small.onnx > SHA256SUMS)
+          cat dist/SHA256SUMS
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/beat_this_small.onnx
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          REPO: ${{ github.repository }}
+        run: |
+          {
+            echo "**You do not need to download this yourself.** Woodshed offers it in the app and asks first. It helps Woodshed hear the beat and where each bar starts."
+            echo
+            echo "**Who made it:** the model is Beat This!, by Francesco Foscarin, Jan Schlüter and Gerhard Widmer (Johannes Kepler University Linz): https://github.com/CPJKU/beat_this. Woodshed only converted the file to another format (ONNX). The authors are not involved in Woodshed and do not endorse it."
+            echo
+            echo "**What you may do with it:** it is under the MIT licence, not under Woodshed's. You may use, change and share it, also commercially, as long as the notice below stays with it. It comes with no warranty."
+            echo
+            echo "<details><summary>The licence and how the file was built</summary>"
+            echo
+            echo '```'
+            cat tools/models/LICENSE-beat-this
+            echo '```'
+            echo
+            echo "Built by the models workflow from the authors' checkpoint ($CKPT_URL, SHA-256 $CKPT_SHA256)."
+            echo "Check where it came from: gh attestation verify beat_this_small.onnx --repo $REPO"
+            echo
+            echo '```'
+            cat export.log
+            echo '```'
+            echo
+            echo "</details>"
+          } > notes.md
+          # --latest=false: "Latest" belongs to the app, whose download links rely on it
+          gh release create "$TAG" dist/beat_this_small.onnx dist/LICENSE-beat-this dist/SHA256SUMS --latest=false --title "Beat model ($TAG)" --notes-file notes.md --repo "$REPO"

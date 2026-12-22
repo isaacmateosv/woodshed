@@ -1,0 +1,7 @@
+# Export environment for tools/models/export_htdemucs.py (CPU only).
+# The workflow installs torch from the PyTorch CPU index first; everything else from PyPI.
+torch==2.16.0
+demucs==4.1.0
+onnx==1.24.0
+onnxruntime==1.32.0
+numpy==2.5.5

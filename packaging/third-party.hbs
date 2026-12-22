@@ -1,0 +1,21 @@
+OPEN-SOURCE LIBRARIES IN WOODSHED
+
+Woodshed is built with the libraries below. Each belongs to its authors and keeps its own licence;
+Woodshed's licence does not change it. Thank you to everyone who made them.
+
+Woodshed uses them unchanged. The source code of every library, including those under the Mozilla
+Public License, is available at the address beside its name and at https://crates.io/crates/NAME.
+
+Made by packaging/third-party.sh; do not edit.
+
+{{#each licenses}}
+================================================================================
+{{{name}}}
+
+{{#each used_by}}
+  {{{crate.name}}} {{{crate.version}}}  {{#if crate.repository}}{{{crate.repository}}}{{else}}https://crates.io/crates/{{{crate.name}}}{{/if}}
+{{/each}}
+
+{{{text}}}
+
+{{/each}}

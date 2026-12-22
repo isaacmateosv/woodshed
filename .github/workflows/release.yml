@@ -1,0 +1,223 @@
+name: release
+
+# Builds the installers (Windows setup, macOS disk image, Linux .deb and AppImage) and the
+# command-line tool on each platform.
+# - Run by hand (Actions > release > Run workflow): also attests each file and publishes a release.
+# File names carry no version, so releases/latest/download/NAME is always the newest file: the
+# README's download buttons and the app's update check rely on these names.
+# - On a push that touches packaging: builds everything and keeps it as a workflow artifact only,
+#   so installer changes are tried on real macOS and Windows before anyone ships them.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to create
+        required: true
+        default: v0.1.6
+  push:
+    branches: [master]
+    paths:
+      - packaging/**
+      - .github/workflows/release.yml
+      - crates/woodshed-app/build.rs
+      - crates/woodshed-app/Cargo.toml
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  PACKAGER_VERSION: 0.11.8
+  TAG: ${{ inputs.tag || 'dev' }}
+  PUBLISHING: ${{ github.event_name == 'workflow_dispatch' }}
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04 # the oldest supported runner: the binaries then run on older glibc too
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12
+        with:
+          toolchain: stable
+      - name: The tag must match the app's version
+        if: env.PUBLISHING == 'true'
+        run: |
+          v=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+          case "$TAG" in
+            "v$v") echo "Releasing version $v" ;;
+            "v$v"-*) echo "Pre-release of version $v" ;;
+            *) echo "::error::Tag $TAG does not match the version in Cargo.toml ($v). Bump the version first, or the app would keep offering itself as an update."; exit 1 ;;
+          esac
+      - name: The licences of the libraries inside must be up to date
+        run: packaging/third-party.sh --check
+      - name: System libraries (audio, windowing)
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libasound2-dev libxkbcommon-dev libwayland-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev
+      # no cache: release builds start clean, so nothing from an earlier run can leak in
+      - run: cargo test --workspace --locked --release
+      - run: cargo build --release --locked -p woodshed-app -p woodshed-cli
+      - name: Installers
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1" # the runner has no FUSE
+        run: |
+          cargo install cargo-packager --version "$PACKAGER_VERSION" --locked
+          packaging/linux/fetch-appimage-tools.sh
+          cargo packager -p woodshed-app --release -f deb,appimage
+          mkdir dist
+          mv target/release/*.deb dist/woodshed-linux-amd64.deb
+          mv target/release/*.AppImage dist/Woodshed-linux-x86_64.AppImage
+          dpkg-deb -I dist/*.deb
+      - name: Command-line tool
+        run: packaging/cli-archive.sh target/release/woodshed woodshed-cli-linux-x86_64 tar.gz
+      - if: env.PUBLISHING == 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux
+          path: dist/*
+          if-no-files-found: error
+
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 75
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12
+        with:
+          toolchain: stable
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+      - run: cargo test --workspace --locked --release
+      - name: Build for Apple silicon and Intel, then join them
+        run: |
+          for t in aarch64-apple-darwin x86_64-apple-darwin; do
+            cargo build --release --locked -p woodshed-app -p woodshed-cli --target "$t"
+          done
+          u=target/universal-apple-darwin/release
+          mkdir -p "$u"
+          for b in woodshed-app woodshed; do
+            lipo -create -output "$u/$b" "target/aarch64-apple-darwin/release/$b" "target/x86_64-apple-darwin/release/$b"
+            lipo -info "$u/$b"
+          done
+      - name: App bundle
+        env:
+          # optional: with a Developer ID in the repository's secrets the app is signed and
+          # notarized, and opens with no warning; without, it is signed ad hoc
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          cargo install cargo-packager --version "$PACKAGER_VERSION" --locked
+          if [ -n "$APPLE_SIGNING_IDENTITY" ]; then
+            printf 'signing-identity = "%s"\n' "$APPLE_SIGNING_IDENTITY" >> crates/woodshed-app/Cargo.toml
+          fi
+          cargo packager -p woodshed-app --release -f app --target universal-apple-darwin
+          app=target/universal-apple-darwin/release/Woodshed.app
+          if [ -z "$APPLE_SIGNING_IDENTITY" ]; then
+            codesign --force --deep --sign - "$app"
+          fi
+          codesign --verify --deep --strict --verbose=2 "$app"
+          # without this text macOS silently refuses the microphone
+          /usr/libexec/PlistBuddy -c "Print :NSMicrophoneUsageDescription" "$app/Contents/Info.plist"
+          lipo -info "$app/Contents/MacOS/woodshed-app"
+      - name: Disk image
+        run: |
+          mkdir -p dist dmg
+          cp -R target/universal-apple-darwin/release/Woodshed.app dmg/
+          ln -s /Applications dmg/Applications
+          hdiutil create -volname "Woodshed" -srcfolder dmg -ov -format UDZO dist/Woodshed-macos.dmg
+      - name: Command-line tool
+        run: packaging/cli-archive.sh target/universal-apple-darwin/release/woodshed woodshed-cli-macos-universal tar.gz
+      - if: env.PUBLISHING == 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos
+          path: dist/*
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master, 2026-12
+        with:
+          toolchain: stable
+      - run: cargo test --workspace --locked --release
+      - run: cargo build --release --locked -p woodshed-app -p woodshed-cli
+      - name: Installer
+        # cargo-packager checks the NSIS download against its own pinned hash
+        run: |
+          cargo install cargo-packager --version "$PACKAGER_VERSION" --locked
+          cargo packager -p woodshed-app --release -f nsis
+          mkdir -p dist
+          mv target/release/*-setup.exe dist/Woodshed-windows-x64-setup.exe
+      - name: Command-line tool
+        run: packaging/cli-archive.sh target/release/woodshed.exe woodshed-cli-windows-x64 zip
+      - if: env.PUBLISHING == 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/*
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows
+          path: dist/*
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'workflow_dispatch'
+    needs: [linux, macos, windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # create the release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          (cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS)
+          sed -e "s/{{TAG}}/$TAG/g" -e "s|{{REPO}}|$REPO|g" -e "s/{{SHA}}/$SHA/g" packaging/release-notes.md > notes.md
+          # a plain vX.Y.Z is a full release, shown as Latest; vX.Y.Z-anything is a pre-release
+          pre=""; case "$TAG" in *-*) pre="--prerelease" ;; esac
+          gh release create "$TAG" dist/* $pre --latest=$([ -z "$pre" ] && echo true || echo false) --target "$SHA" --title "Woodshed ${TAG#v}" --notes-file notes.md --repo "$REPO"

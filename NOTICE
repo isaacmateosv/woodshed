@@ -1,0 +1,27 @@
+Required Notice: Copyright (c) 2026 The Woodshed authors
+
+Models Woodshed can download when the user agrees (not part of this repository's source, and not
+covered by its licence):
+- htdemucs.onnx and htdemucs_6s.onnx, released with this repository, are exports of Hybrid
+  Transformer Demucs, Copyright (c) Meta Platforms, Inc. and affiliates, MIT licence; see
+  tools/models/LICENSE-htdemucs.
+- beat_this_small.onnx, released with this repository, is an export of Beat This!, Copyright (c)
+  2024 Institute of Computational Perception, JKU Linz, Austria, MIT licence; see
+  tools/models/LICENSE-beat-this.
+- onnxruntime, from Microsoft's releases, Copyright (c) Microsoft Corporation, MIT licence; see
+  tools/models/LICENSE-onnxruntime.
+- kuielab_a_bass.onnx and kuielab_a_other.onnx (command line only), the unchanged trained
+  parameters of KUIELab-MDX-Net by Minseok Kim, Woosung Choi, Jaehwa Chung, Daewon Lee and
+  Soonyoung Jung, https://doi.org/10.5281/zenodo.5717356, CC BY 4.0; see
+  tools/models/LICENSE-mdx-net.
+The makers of these models are not involved in Woodshed and do not endorse it.
+
+Libraries compiled into Woodshed, with their licences: THIRD-PARTY-LICENSES.txt.
+
+Bundled fonts (not covered by this repository's licence):
+- crates/woodshed-app/assets/Inter-Regular.ttf and Inter-SemiBold.ttf, Inter 4.1, unmodified.
+  Copyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter).
+  Licence: SIL Open Font License 1.1, crates/woodshed-app/assets/Inter-LICENSE.txt.
+- crates/woodshed-app/assets/DejaVuSans.ttf, DejaVu Sans 2.37, unmodified. Bitstream Vera
+  Fonts Copyright (c) 2003 Bitstream, Inc.; DejaVu changes are in the public domain.
+  Licence: crates/woodshed-app/assets/LICENSE-DejaVu.

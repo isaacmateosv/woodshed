@@ -1,0 +1,8 @@
+/target
+web/node_modules
+web/dist
+*.f32
+.DS_Store
+# downloaded separation models and local audio never belong in the repo
+/models
+*.onnx
