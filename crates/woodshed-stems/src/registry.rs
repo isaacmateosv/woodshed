@@ -127,11 +127,12 @@ pub const HTDEMUCS: Asset = Asset {
 };
 
 /// Beat This!, small version: follows the beat and the bars. Built from the authors' checkpoint by
-/// the `models` workflow (tools/models/export_beats.py), reproducible and signed like the above.
+/// the `models` workflow (tools/models/export_beats.py) and signed like the above. A rebuild on another kind of processor
+/// can differ in the last digit of some weights, so its hash can differ; its answers do not.
 pub const BEATS: Asset = Asset {
     file: "beat_this_small.onnx",
     url: "https://github.com/isaacmateosv/woodshed/releases/download/models-v4/beat_this_small.onnx",
-    sha256: "fb40503fa0890bd86c71e3eb1f0988ac66830b72cc117797a6b9d6efc4d27db0",
+    sha256: "8d02a3bf58509a16348deafafffcc3f5e78e5298bea17975e85310e8ed3e8f95",
     bytes: 12_293_872,
 };
 
