@@ -183,6 +183,26 @@ or loss of over half that duration. This is a whole-clip safeguard. It can miss
 local dropouts and can prefer a different prominent instrument. Explicit CLI
 engine choices and exported stems stay unchanged. No new weights are shipped.
 
+### Bass cross-check
+
+We also rendered the 20.2-second band from
+[`separates_the_example_bass`](../crates/woodshed-stems/tests/models.rs).
+Both separators received the same 44.1 kHz mix. Each bass output was downmixed,
+resampled to 22,050 Hz and transcribed in bass stem mode. The pitch and onset
+test uses the 48 written attacks and a 50 ms tolerance.
+
+| Input | Bass SDR | Matches | Extra attacks | Note F1 |
+|---|---:|---:|---:|---:|
+| Full mix | 1.35 dB | 48 | 14 | 0.873 |
+| HTDemucs 6s bass | 5.26 dB | 48 | 9 | 0.914 |
+| MDX-Net bass | 9.29 dB | 48 | 0 | 1.000 |
+
+MDX was stronger on this synthetic bass part. The earlier dense-mix benchmark
+in [the architecture notes](ARCHITECTURE.md#stem-separation) favoured Demucs.
+For a bass-only comparison use `woodshed analyse recording.wav --part bass --separate --engine mdx`.
+The desktop keeps the six-source mixer. The bass result alone cannot establish a
+winner for guitar, keyboards or vocals.
+
 ## Checking your own footage
 
 Put `exercise.frames.json` beside `exercise.wav`. Use seconds from the start of

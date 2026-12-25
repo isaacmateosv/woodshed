@@ -6,7 +6,7 @@
 - **Match the recording's tuning.** Open a track and choose **Show → Tuning**. Lead and rhythm share the guitar setting. Bass has its own setting. Opening another recording restores standard tuning.
 - **Fewer unnecessary moves.** The listener checks brief pitch reversals, ringing chords and weak fragments at the edges of a held grip. The chord diagrams also cover dropped tunings and seven-string shapes more reliably.
 - **Check weak guitar stems.** If separation loses much of the lead, automatic analysis can use the original mix and tells you when it does. The separated tracks remain available in the mixer.
-- **Compare a lesson with video.** The command-line benchmark can now score string, fret and finger at selected times using a local `NAME.frames.json` file. Woodshed still infers hand positions from audio. Different ways to play the same pitch can sound alike.
+- **Compare a lesson with video.** The command-line benchmark can now score string, fret and finger at selected times using a local `NAME.frames.json` file. Omit any finger you cannot see. The score shows a dash when no fingers were labelled. Woodshed still infers hand positions from audio. Different ways to play the same pitch can sound alike.
 
 ## New in 0.1.7
 

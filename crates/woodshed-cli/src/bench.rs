@@ -105,7 +105,7 @@ fn frame_scores(frames: &[Frame], notes: &[Note]) -> (Option<f64>, Option<f64>) 
             }
         }
     }
-    let ratio = |n: usize, of: usize| (of > 0).then(|| n as f64 / of as f64);
+    let ratio = |n: usize, of: usize| if of == 0 { None } else { Some(n as f64 / of as f64) };
     (ratio(right, frames.len()), ratio(fingers, labelled))
 }
 
@@ -377,6 +377,9 @@ mod tests {
 
     #[test]
     fn visual_checks_score_only_observed_contacts_and_keep_the_end_exclusive() {
+        assert_eq!(frame_scores(&[], &[]), (None, None));
+        let open = Frame { t: 0.0, string: 0, fret: 0, finger: None };
+        assert_eq!(frame_scores(&[open], &[]), (Some(0.0), None));
         let mut truth = Truth::default();
         read_frames(
             &json!({"tuning":"eb","frames":[
