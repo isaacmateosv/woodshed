@@ -11,9 +11,9 @@ anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }
 directories = "6.0.0"
 serde_json = "1.0.157"
-woodshed-audio = { version = "0.1.6", path = "../woodshed-audio" }
-woodshed-core = { version = "0.1.6", path = "../woodshed-core" }
-woodshed-stems = { version = "0.1.6", path = "../woodshed-stems" }
+woodshed-audio = { version = "0.1.7", path = "../woodshed-audio" }
+woodshed-core = { version = "0.1.7", path = "../woodshed-core" }
+woodshed-stems = { version = "0.1.7", path = "../woodshed-stems" }
 
 [lints]
 workspace = true

@@ -8,6 +8,7 @@
 - **Works beside a video.** The window can be as narrow as half a screen without anything overlapping or getting cut off.
 - **One spelling.** The tip after a take calls a chord what the chart calls it (C♯m stays C♯m), and counts the strings of a bass from four, not six.
 - **Small things that got in the way.** Escape closes the window that is open instead of stopping the music. Switches that are off can be seen. Sliders say what they are before the number, not after it.
+- **If you come from an earlier version:** the space bar now pauses on the spot instead of stopping, the count-in is off until you switch it on, and the grey notes of the scale have moved to the **Show** menu.
 
 ## New in 0.1.6
 
