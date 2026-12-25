@@ -38,6 +38,97 @@ pub struct TranscribeInput<'a> {
     pub created: f64,
 }
 
+/// A short pitch overshoot at the end of a note can look like an extra
+/// hammer/pull pair. Require a falling envelope, a fresh attack on the next
+/// note and a reversal between two substantially longer, reliable neighbours.
+fn reject_pitch_spurs(notes: &mut Vec<Note>, evidence: &std::collections::HashMap<String, crate::notes::Evidence>) {
+    let mut reject = Vec::new();
+    for (i, group) in notes.windows(3).enumerate() {
+        let [a, n, b] = group else { unreachable!() };
+        let step = n.p - a.p;
+        if n.art == Articulation::Legato
+            && !n.locked
+            && n.bent().is_none()
+            && n.slide_in.is_none()
+            && n.slide_out.is_none()
+            && n.trem.is_none()
+            && n.d < 0.045
+            && n.conf < 0.55
+            && a.d.min(b.d) >= 0.12
+            && a.conf.min(b.conf) >= 0.6
+            && step.abs() == 1
+            && (b.p - a.p) == -step
+            && (n.t - a.end()).abs() < 0.03
+            && (b.t - n.end()).abs() < 0.03
+            && evidence.get(&n.id).is_some_and(|e| e.rise <= 0.0)
+            && evidence.get(&b.id).is_some_and(|e| e.rise >= 3.0)
+        {
+            reject.push(i + 1);
+        }
+    }
+    if !reject.is_empty() {
+        let mut i = 0;
+        let mut rejected = reject.into_iter().peekable();
+        notes.retain(|_| {
+            let keep = rejected.next_if_eq(&i).is_none();
+            i += 1;
+            keep
+        });
+    }
+}
+
+/// A fading note or a bass partial can keep the pitch tracker voiced after the lead
+/// has stopped. Look for upper partials of the tracked pitch itself, so a drum hit
+/// elsewhere in the spectrum cannot turn that residue into a fretting instruction.
+fn clean_lead(notes: &mut Vec<Note>, frames: &ContourInput, lowest: i32) {
+    let Some(bright) = frames.bright else { return };
+    let frame = |t: f64| (((t - frames.t0) / frames.hop).round() as usize).min(frames.energy.len());
+    notes.retain(|n| {
+        if n.locked
+            || n.conf >= 0.3
+            || n.d >= 0.1
+            || n.bent().is_some()
+            || n.art == Articulation::Slide
+            || n.slide_in.is_some()
+            || n.slide_out.is_some()
+        {
+            return true;
+        }
+        if n.p < lowest {
+            return false;
+        }
+        let span = frame(n.t)..frame(n.end());
+        let peak = |x: &[f32]| x[span.clone()].iter().copied().fold(f32::NEG_INFINITY, f32::max);
+        peak(bright) >= peak(frames.energy) - 15.0
+    });
+}
+
+#[test]
+fn only_weak_short_lead_residue_without_upper_partials_is_rejected() {
+    let frames = ContourInput {
+        midi: &[57.0; 24],
+        energy: &[-10.0; 24],
+        bright: Some(&[-32.0; 24]),
+        strength: &[0.0; 24],
+        flux: &[0.0; 24],
+        hop: 0.005,
+        t0: 0.0,
+    };
+    let mut weak = Note::new("weak", 0.0, 0.06, 57);
+    weak.conf = 0.15;
+    let mut notes = vec![weak.clone(); 5];
+    notes[1].conf = 0.8;
+    notes[2].d = 0.12;
+    notes[3].bend = Some(1.0);
+    notes[4].locked = true;
+    let expected = notes[1..].to_vec();
+    clean_lead(&mut notes, &frames, 40);
+    assert_eq!(notes, expected);
+    let mut notes = vec![weak];
+    clean_lead(&mut notes, &ContourInput { bright: Some(&[-19.0; 24]), ..frames }, 40);
+    assert_eq!(notes.len(), 1, "a quiet attack with its own partials survives");
+}
+
 /// A pluck landing with a strum can pull the pitch track off for 30-40 ms before it settles. That
 /// blip is the attack of the note after it, not a note of its own: fold it in.
 pub fn merge_attack_blips(notes: &mut Vec<Note>) -> usize {
@@ -260,6 +351,54 @@ pub fn transcribe_with(input: &TranscribeInput, engines: &mut Engines, progress:
     (tr, report)
 }
 
+/// Check automatic separation against the same passage from the original mix.
+/// A quiet guitar in a band may be correct. Only retry a lead stem at least
+/// 20 dB below the mix, and only switch if the pitch evidence also improves.
+pub fn transcribe_checked(
+    input: &TranscribeInput,
+    mix: Option<&[f32]>,
+    engines: &mut Engines,
+    progress: &mut dyn FnMut(&str, f64),
+) -> (Transcription, Report) {
+    let Some(mix) = mix.filter(|m| {
+        input.settings.stem
+            && input.settings.part() == Part::Lead
+            && m.len().abs_diff(input.samples.len()) <= 2
+            && weak_stem(input.samples, m)
+    }) else {
+        return transcribe_with(input, engines, progress);
+    };
+    let (stem, report) = transcribe_with(input, engines, &mut |s, f| progress(s, f * 0.5));
+    let original = TranscribeInput {
+        samples: mix,
+        settings: Settings { stem: false, ..input.settings.clone() },
+        title: input.title.clone(),
+        id: input.id.clone(),
+        created: input.created,
+    };
+    let (full, mut alternative) =
+        transcribe_with(&original, engines, &mut |_, f| progress("Checking the lead against the mix", 0.5 + f * 0.5));
+    if prefer_mix(&stem.notes, &full.notes) {
+        alternative.fell_back.push("the weak guitar stem because the original mix had a clearer lead".into());
+        (full, alternative)
+    } else {
+        (stem, report)
+    }
+}
+
+fn weak_stem(stem: &[f32], mix: &[f32]) -> bool {
+    let energy = |v: &[f32]| v.iter().map(|&s| (s as f64).powi(2)).sum::<f64>();
+    energy(stem) < 0.01 * energy(mix)
+}
+
+fn prefer_mix(stem: &[Note], mix: &[Note]) -> bool {
+    let clear = |ns: &[Note]| ns.iter().filter(|n| n.conf >= 0.65).map(|n| n.d).sum::<f64>();
+    let (s, m) = (clear(stem), clear(mix));
+    // Require a substantial gain in confident seconds AND fragmentation or
+    // loss of sustained playing. A short quiet passage alone is inconclusive.
+    m >= s + 0.5 && m >= 1.5 * s && (stem.len() > mix.len() * 3 / 2 || s < 0.5 * m)
+}
+
 /// The engines picked for one recording.
 struct Team<'a> {
     notes: Option<&'a mut dyn NoteEngine>,
@@ -355,6 +494,10 @@ fn listen(input: &TranscribeInput, team: &mut Team, progress: &mut dyn FnMut(&st
         let seg_in =
             ContourInput { midi: &tr.midi, energy: &tr.energy, bright: Some(&tr.bright), strength: &tr.strength, flux: &fd.flux, hop, t0 };
         let mut seg = segment(&seg_in, &DEFAULT_SEGMENT_OPTIONS);
+        if part == Part::Lead {
+            reject_pitch_spurs(&mut seg.notes, &seg.evidence);
+            clean_lead(&mut seg.notes, &seg_in, lowest as i32);
+        }
         refine_articulation(&mut seg.notes, Some(&seg.evidence));
         if part == Part::Bass {
             // no whammy bar on a bass: a long fall is a slide down
@@ -423,6 +566,7 @@ fn listen(input: &TranscribeInput, team: &mut Team, progress: &mut dyn FnMut(&st
 
     let mut strums = None;
     if part == Part::Rhythm {
+        crate::chords::check_held_grip(&x_low, ANALYSIS_SR, &mut chords, &tuning_by_id(&settings.tuning));
         progress("Finding the strums", 0.94);
         strums = Some(detect_strums(&x0, ANALYSIS_SR, &chords, &strum_candidates(&fd.flux_mid, hop, t0)));
     }
@@ -452,5 +596,41 @@ fn listen(input: &TranscribeInput, team: &mut Team, progress: &mut dyn FnMut(&st
         chords: Some(chords),
         strums,
         harmony,
+    }
+}
+
+#[cfg(test)]
+mod listening_tests {
+    use super::*;
+    use crate::notes::Evidence;
+
+    #[test]
+    fn keep_grace_notes_with_an_attack_and_protect_edits() {
+        let mut short = Note::new("short", 0.2, 0.035, 61);
+        short.art = Articulation::Legato;
+        short.conf = 0.49;
+        let run = |n: Note, rise: f64| {
+            let mut line = vec![Note::new("a", 0.0, 0.2, 60), n, Note::new("b", 0.25, 0.2, 59)];
+            let evidence = [("short".into(), Evidence { os: 10.0, rise }), ("b".into(), Evidence { os: 10.0, rise: 5.0 })].into();
+            reject_pitch_spurs(&mut line, &evidence);
+            line.len()
+        };
+        assert_eq!(run(short.clone(), -1.5), 2);
+        assert_eq!(run(short.clone(), 4.0), 3);
+        assert_eq!(run(Note { locked: true, ..short.clone() }, -1.5), 3);
+        assert_eq!(run(Note { bend: Some(1.0), ..short }, -1.5), 3);
+    }
+
+    #[test]
+    fn a_quiet_stem_alone_is_not_a_reason_to_replace_it() {
+        assert!(!weak_stem(&[0.0; 8], &[0.0; 8]));
+        assert!(!weak_stem(&[0.2; 8], &[1.0; 8]));
+        assert!(weak_stem(&[0.06; 8], &[1.0; 8]));
+        let line = vec![Note::new("held", 0.0, 3.0, 58)];
+        let pieces = vec![Note::new("fragment", 0.0, 0.1, 58); 16];
+        assert!(prefer_mix(&pieces, &line));
+        assert!(!prefer_mix(&line, &pieces));
+        assert!(!prefer_mix(&line, &line));
+        assert!(!prefer_mix(&[], &pieces[..1]));
     }
 }

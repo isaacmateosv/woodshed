@@ -2,6 +2,14 @@
 
 ## What's new in this version
 
+- **Follow the fingers.** Choose **Show → Fretting fingers** to see which finger to use. The tab and moving hand share one fingering plan. Slides keep the same finger, pull-offs prepare the next note and nearby fingers help with bends when free.
+- **Match the recording's tuning.** Open a track and choose **Show → Tuning**. Lead and rhythm share the guitar setting. Bass has its own setting. Opening another recording restores standard tuning.
+- **Fewer unnecessary moves.** The listener checks brief pitch reversals, ringing chords and weak fragments at the edges of a held grip. The chord diagrams also cover dropped tunings and seven-string shapes more reliably.
+- **Check weak guitar stems.** If separation loses much of the lead, automatic analysis can use the original mix and tells you when it does. The separated tracks remain available in the mixer.
+- **Compare a lesson with video.** The command-line benchmark can now score string, fret and finger at selected times using a local `NAME.frames.json` file. Woodshed still infers hand positions from audio. Different ways to play the same pitch can sound alike.
+
+## New in 0.1.7
+
 - **Play from anywhere to the end.** Press any spot on the timeline, or a note in the tab, and press play: the song goes on from there to its end, and the lesson, the neck and the phrase list follow. Pause and it waits right there. *Repeat phrase* is a switch of its own (L), off until you want it. Before, a song could only be played whole from its start, or one phrase at a time.
 - **A hand that looks like a hand.** The fretting hand is drawn anew: fingers that grow out of the back of the hand in one piece, knuckles that bend the right way, fingers that make room for each other in a chord, soft light instead of hard bands. It bends strings the way guitarists do, with the ring finger and the middle finger helping behind it. It looks right in all three views, for left-handers too.
 - **A calmer practice screen.** The tab and the neck stay in view and the explanations come below. Three controls do the work: play, repeat, speed. What used to be spread over rows of buttons is in two menus, **Show** and **Sound**. Any phrase, or everything from here to the end, can be played along with for a score, and the result says in words what to change.

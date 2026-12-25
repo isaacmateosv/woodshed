@@ -14,7 +14,7 @@ on:
       tag:
         description: Release tag to create
         required: true
-        default: v0.1.7
+        default: v0.1.8
   push:
     branches: [master]
     paths:

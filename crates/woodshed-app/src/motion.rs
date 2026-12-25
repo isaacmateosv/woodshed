@@ -58,51 +58,100 @@ fn bend_label(semis: f64) -> String {
     }
 }
 
+/// Sample the pitch trace once. It already includes any vibrato on top of a bend.
+fn measured(n: &Note, u: f64) -> Option<f64> {
+    let c = n.cont.as_ref().filter(|c| c.len() >= 2)?;
+    let x = (u / n.d.max(0.001)).clamp(0.0, 1.0) * (c.len() - 1) as f64;
+    let i = (x.floor() as usize).min(c.len() - 2);
+    Some(c[i] + (c[i + 1] - c[i]) * (x - i as f64))
+}
+
 /// The bend (semitones) of note `n`, `u` seconds after it starts.
 fn bend_at(n: &Note, u: f64) -> f64 {
     let d = n.d.max(0.05);
-    let mut b = 0.0;
-    if let Some(target) = n.bend {
-        // the measured pitch curve, when there is one, says exactly how the bend moved
-        if let Some(c) = n.cont.as_ref().filter(|c| c.len() >= 2) {
-            let x = (u / d).clamp(0.0, 1.0) * (c.len() - 1) as f64;
-            let i = (x.floor() as usize).min(c.len() - 2);
-            b = (c[i] + (c[i + 1] - c[i]) * (x - i as f64)).clamp(0.0, target + 0.5);
-        } else {
-            let rise = (0.35 * d).min(0.25);
-            b = if n.prebend { target } else { target * (u / rise).clamp(0.0, 1.0) };
-            if n.release {
-                let start = 0.7 * d;
-                b *= 1.0 - ((u - start) / (0.3 * d)).clamp(0.0, 1.0);
-            }
+    let vib = n.vib.as_ref().filter(|v| v.kind == VibKind::Finger);
+    if let Some(value) = measured(n, u) {
+        if let Some(target) = n.bent() {
+            return value.clamp(0.0, target + 0.5);
+        }
+        if let Some(v) = vib {
+            return value.clamp(0.0, v.depth);
         }
     }
-    if let Some(v) = n.vib.as_ref().filter(|v| v.kind == VibKind::Finger) {
-        // finger vibrato is a small bend, rocked to and fro
-        let half = v.depth / 2.0;
-        b += half * (1.0 - (2.0 * std::f64::consts::PI * v.rate * u).cos());
+    let mut b = 0.0;
+    if let Some(target) = n.bent() {
+        let rise = (0.35 * d).min(0.25);
+        b = if n.prebend { target } else { target * (u / rise).clamp(0.0, 1.0) };
+        if n.release {
+            b *= 1.0 - ((u - 0.7 * d) / (0.3 * d)).clamp(0.0, 1.0);
+        }
+    }
+    if let Some(v) = vib {
+        b += v.depth / 2.0 * (1.0 - (2.0 * std::f64::consts::PI * v.rate * u).cos());
     }
     b
+}
+
+/// Only the adjacent, connected note can start a slide.
+pub fn slide_from(notes: &[Note], i: usize) -> Option<i32> {
+    let n = &notes[i];
+    let a = notes.get(i.checked_sub(1)?)?;
+    if n.art != Articulation::Slide || a.string != n.string || n.t - a.end() >= 0.06 {
+        return None;
+    }
+    a.fret.filter(|&f| f > 0)
 }
 
 /// Where the finger is on the string `u` seconds into note `n`.
 pub fn fret_at(n: &Note, prev_fret: Option<i32>, u: f64) -> f64 {
     let f = n.fret.unwrap_or(0) as f64;
-    let d = n.d.max(0.05);
+    if f == 0.0 {
+        return 0.0;
+    }
+    let d = n.d.max(0.001);
     let mut at = f;
-    let glide = |from: f64, len: f64| from + (f - from) * (u / len).clamp(0.0, 1.0);
+    let glide = |from: f64, len: f64| {
+        // A slide starts exactly under the previous fingertip. Normalise the small
+        // error in the first frame and stop tracking once the target is reached,
+        // so vibrato at the destination never moves the finger along the neck.
+        if let Some(c) = n.cont.as_ref().filter(|c| c.len() >= 2)
+            && c[0].abs() > 0.5
+            && (c[0] - (from - f)).abs() < 0.5
+            && let Some(end) = c.iter().position(|&v| v / c[0] <= 0.06)
+        {
+            let x = (u / d).clamp(0.0, 1.0) * (c.len() - 1) as f64;
+            let at = |i: usize| if i >= end { 0.0 } else { (c[i] / c[0]).clamp(0.0, 1.0) };
+            let j = x.floor() as usize;
+            return f + (from - f) * (at(j) + (at(j + 1) - at(j)) * x.fract());
+        }
+        from + (f - from) * (u / len).clamp(0.0, 1.0)
+    };
     if n.art == Articulation::Slide
         && let Some(p) = prev_fret
     {
         at = glide(p as f64, (0.3 * d).min(0.15));
     } else if let Some(si) = n.slide_in {
-        at = glide(if si == SlideIn::Below { f - 2.0 } else { f + 2.0 }, 0.12);
+        let dir = if si == SlideIn::Below { -1.0 } else { 1.0 };
+        let delta = measured(n, 0.0).filter(|v| dir * v > 0.5).unwrap_or(dir * 2.0);
+        at = glide(f + delta, d.min(0.12));
     }
     if let Some(so) = n.slide_out {
-        let k = ((u - 0.65 * d) / (0.35 * d)).clamp(0.0, 1.0);
-        at += if so == SlideOut::Down { -3.0 } else { 3.0 } * k;
+        let dir = if so == SlideOut::Down { -1.0 } else { 1.0 };
+        // Follow the final departure from the fretted pitch. Earlier vibrato
+        // or an incoming slide belongs to a different part of the gesture.
+        if let Some(c) = n.cont.as_ref().filter(|c| c.len() >= 2 && dir * c[c.len() - 1] > 0.5)
+            && let Some(start) = c.iter().rposition(|v| dir * v <= 0.2)
+        {
+            let x = (u / d).clamp(0.0, 1.0) * (c.len() - 1) as f64;
+            if x > start as f64 {
+                let first = (x - start as f64).min(1.0);
+                at += measured(n, u).unwrap_or(0.0) - (1.0 - first) * c[start];
+            }
+        } else {
+            at += dir * 3.0 * ((u - 0.65 * d) / (0.35 * d)).clamp(0.0, 1.0);
+        }
     }
-    at.max(0.0)
+    at.clamp(1.0, woodshed_core::fretboard::FRETS as f64)
 }
 
 /// The motion of every string that is sounding at song time `t`, from a single-line part.
@@ -114,7 +163,7 @@ pub fn for_notes(notes: &[Note], t: f64) -> Vec<StringMotion> {
         if t < n.t || t > end + TAIL {
             continue;
         }
-        let prev_fret = notes[..i].iter().rev().find(|p| p.string == Some(s)).and_then(|p| p.fret);
+        let prev_fret = slide_from(notes, i);
         let u = t - n.t;
         // tremolo picking restarts the string at its rate
         let since = match n.trem {
@@ -132,7 +181,7 @@ pub fn for_notes(notes: &[Note], t: f64) -> Vec<StringMotion> {
         if t > end {
             ring *= (-(t - end) / DAMP).exp();
         }
-        let bend = bend_at(n, u.min(n.d));
+        let bend = if n.fret == Some(0) { 0.0 } else { bend_at(n, u.min(n.d)) * (-(t - end).max(0.0) / DAMP).exp() };
         let label = if let Some(b) = n.bend {
             Some(if n.release && u > 0.7 * n.d { "release".to_string() } else { bend_label(b) })
         } else if n.vib.as_ref().is_some_and(|v| v.kind == VibKind::Finger) && u > 0.15 {
@@ -257,6 +306,30 @@ mod tests {
         let done = for_notes(&[a, b], 0.8)[0].fret;
         assert_eq!((start, done), (5.0, 7.0));
         assert!((half - 6.0).abs() < 1e-6, "{half}");
+    }
+
+    #[test]
+    fn measured_slide_lands_before_vibrato_and_does_not_slide_back() {
+        let mut n = note(0.0, 0.2, 3, 9);
+        n.art = Articulation::Slide;
+        n.cont = Some(vec![-2.0, -1.75, -1.0, -0.5, 0.02, -0.15, 0.12, 0.0, 0.0, 0.0, 0.0]);
+        assert_eq!(fret_at(&n, Some(7), 0.0), 7.0);
+        assert!((fret_at(&n, Some(7), 0.02) - 7.25).abs() < 0.001);
+        assert_eq!(fret_at(&n, Some(7), 0.1), 9.0);
+        n.bend = Some(2.0);
+        n.vib = Some(Vibrato { rate: 5.0, depth: 0.6, kind: VibKind::Finger });
+        n.cont = Some(vec![0.0, 1.9, 2.1]);
+        assert_eq!(bend_at(&n, 0.1), 1.9, "the trace already contains the vibrato");
+    }
+
+    #[test]
+    fn an_exit_slide_follows_the_recorded_distance_and_timing() {
+        let mut n = note(0.0, 0.2, 3, 9);
+        n.slide_out = Some(SlideOut::Down);
+        n.cont = Some(vec![0.0, -0.3, 0.0, -0.6, -2.0]);
+        assert_eq!(fret_at(&n, None, 0.05), 9.0);
+        assert!((fret_at(&n, None, 0.15) - 8.4).abs() < 0.001);
+        assert_eq!(fret_at(&n, None, 0.2), 7.0);
     }
 
     #[test]

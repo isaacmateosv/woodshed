@@ -11,8 +11,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use woodshed_audio::{Limits, analysis_samples, decode_file};
 use woodshed_core::bench::{Marks, beats, notes};
 use woodshed_core::engines::{Activity, BeatEngine, EngineId, Engines, Heard, NoteEngine};
+use woodshed_core::fretboard::{FRETS, assign_fingering, is_bass, tuning_by_id};
 use woodshed_core::transcribe::{ANALYSIS_SR, TranscribeInput, transcribe_with};
-use woodshed_core::types::{BeatGrid, ChannelMode, Part, Settings};
+use woodshed_core::types::{BeatGrid, ChannelMode, Note, Part, Settings};
 use woodshed_stems::{BeatThis, runtime_for_host};
 
 pub struct Options {
@@ -29,7 +30,19 @@ const MAX_TEXT: u64 = 64 << 20;
 /// How much a group's score may fall against a saved run before it counts as worse.
 const SLACK: f64 = 0.005;
 
+/// A sounding position observed on video, independent of the audio solver.
+/// A hidden finger can be left unlabelled. Time is relative to the input file.
+struct Frame {
+    t: f64,
+    string: usize,
+    fret: i32,
+    finger: Option<u8>,
+}
+
+#[derive(Default)]
 struct Truth {
+    tuning: Option<String>,
+    frames: Vec<Frame>,
     notes: Vec<(f64, i32)>,
     beats: Vec<f64>,
     bars: Vec<f64>,
@@ -41,6 +54,8 @@ struct Line {
     notes: Option<Marks>,
     beats: Option<Marks>,
     bars: Option<Marks>,
+    positions: Option<f64>,
+    fingers: Option<f64>,
     how: String,
 }
 
@@ -52,20 +67,74 @@ fn read_json(path: &Path) -> Result<Value> {
     serde_json::from_str(&std::fs::read_to_string(path)?).with_context(|| format!("{} is not valid JSON", path.display()))
 }
 
-/// The truth next to `audio`: NAME.jams (the format of GuitarSet and other research sets) or
-/// NAME.truth.json (a saved Woodshed song, corrected by hand).
+fn read_frames(j: &Value, truth: &mut Truth) -> Result<()> {
+    let id = j["tuning"].as_str().context("missing tuning")?;
+    let tuning = tuning_by_id(id);
+    if tuning.id != id || truth.tuning.as_deref().is_some_and(|t| t != id) {
+        bail!("unknown or conflicting tuning {id}");
+    }
+    truth.tuning = Some(tuning.id);
+    let frames = j["frames"].as_array().context("expected frames array")?;
+    if frames.is_empty() {
+        bail!("empty frame list");
+    }
+    for f in frames {
+        let t = f["t"].as_f64().filter(|t| *t >= 0.0).context("invalid frame time")?;
+        let string = f["str"].as_u64().filter(|s| *s < tuning.strings.len() as u64).context("invalid string")? as usize;
+        let fret = f["fret"].as_u64().filter(|n| *n <= FRETS as u64).context("invalid fret")? as i32;
+        let finger = f
+            .get("finger")
+            .map(|v| v.as_u64().filter(|k| (1..=4).contains(k) && fret > 0).map(|k| k as u8).context("invalid fretting finger"))
+            .transpose()?;
+        truth.frames.push(Frame { t, string, fret, finger });
+    }
+    Ok(())
+}
+
+fn frame_scores(frames: &[Frame], notes: &[Note]) -> (Option<f64>, Option<f64>) {
+    let (mut right, mut labelled, mut fingers) = (0, 0, 0);
+    for f in frames {
+        let matches = |n: &Note| n.t <= f.t && f.t < n.end() && n.string == Some(f.string) && n.fret == Some(f.fret);
+        if notes.iter().any(matches) {
+            right += 1;
+        }
+        if f.finger.is_some() {
+            labelled += 1;
+            if notes.iter().any(|n| matches(n) && n.finger == f.finger) {
+                fingers += 1;
+            }
+        }
+    }
+    let ratio = |n: usize, of: usize| (of > 0).then(|| n as f64 / of as f64);
+    (ratio(right, frames.len()), ratio(fingers, labelled))
+}
+
+/// A video annotation can stand alone or accompany JAMS or corrected notes.
 fn truth_for(audio: &Path) -> Result<Option<Truth>> {
     let jams = audio.with_extension("jams");
-    if jams.is_file() {
-        return jams_truth(&read_json(&jams)?).with_context(|| jams.display().to_string()).map(Some);
-    }
     let song = audio.with_extension("truth.json");
-    if song.is_file() {
+    let frames = audio.with_extension("frames.json");
+    let mut truth = if jams.is_file() {
+        jams_truth(&read_json(&jams)?).with_context(|| jams.display().to_string())?
+    } else if song.is_file() {
         let tr = load_song(&song)?;
         let bars = bar_lines(&tr.grid);
-        return Ok(Some(Truth { notes: tr.notes.iter().map(|n| (n.t, n.p)).collect(), beats: tr.grid.beats, bars }));
+        Truth {
+            tuning: Some(tr.settings.tuning),
+            notes: tr.notes.iter().map(|n| (n.t, n.p)).collect(),
+            beats: tr.grid.beats,
+            bars,
+            ..Truth::default()
+        }
+    } else if frames.is_file() {
+        Truth::default()
+    } else {
+        return Ok(None);
+    };
+    if frames.is_file() {
+        read_frames(&read_json(&frames)?, &mut truth).with_context(|| frames.display().to_string())?;
     }
-    Ok(None)
+    Ok(Some(truth))
 }
 
 fn bar_lines(g: &BeatGrid) -> Vec<f64> {
@@ -93,7 +162,7 @@ fn jams_truth(j: &Value) -> Result<Truth> {
     }
     beats.sort_by(f64::total_cmp);
     bars.sort_by(f64::total_cmp);
-    Ok(Truth { notes, beats, bars })
+    Ok(Truth { notes, beats, bars, ..Truth::default() })
 }
 
 /// An engine's answers worked out beforehand (NAME.heard.json: [[start, length, pitch], …]), so a
@@ -137,8 +206,17 @@ fn score(audio: &Path, truth: &Truth, opt: &Options, beat_model: Option<&Mutex<B
     let group = name.rsplit_once('.').map_or("all", |(_, g)| g).to_string();
     let a = decode_file(audio, Limits::default())?;
     let x = analysis_samples(&a, ChannelMode::Mix, 0.0, 0.0, ANALYSIS_SR);
-    let input =
-        TranscribeInput { samples: &x, settings: Settings::for_part(opt.part), title: name.clone(), id: name.clone(), created: 0.0 };
+    let mut settings = Settings::for_part(opt.part);
+    if let Some(id) = &truth.tuning {
+        let tuning = tuning_by_id(id);
+        if !truth.frames.is_empty() && (opt.part == Part::Rhythm || is_bass(&tuning) != (opt.part == Part::Bass)) {
+            bail!("frame annotations require a matching lead or bass part");
+        }
+        if is_bass(&tuning) == (opt.part == Part::Bass) {
+            settings.tuning = tuning.id;
+        }
+    }
+    let input = TranscribeInput { samples: &x, settings, title: name.clone(), id: name.clone(), created: 0.0 };
     let mut engine = opt.recorded.as_ref().map(|d| recorded(d, &name));
     let mut engines = Engines::default();
     if let Some(e) = engine.as_mut() {
@@ -148,12 +226,21 @@ fn score(audio: &Path, truth: &Truth, opt: &Options, beat_model: Option<&Mutex<B
     if let Some(f) = follower.as_mut() {
         engines.beats = Some(f);
     }
-    let (tr, report) = transcribe_with(&input, &mut engines, &mut |_, _| {});
+    let (mut tr, report) = transcribe_with(&input, &mut engines, &mut |_, _| {});
+    if !truth.frames.is_empty() {
+        if truth.frames.iter().any(|f| f.t >= tr.duration) {
+            bail!("frame outside the recording");
+        }
+        assign_fingering(&mut tr.notes, &tuning_by_id(&tr.settings.tuning));
+    }
+    let (positions, fingers) = frame_scores(&truth.frames, &tr.notes);
     let found: Vec<(f64, i32)> = tr.notes.iter().map(|n| (n.t, n.p)).collect();
     let clicks = tr.pulse.as_deref().unwrap_or(&tr.grid);
     Ok(Line {
         name,
         group,
+        positions,
+        fingers,
         notes: (!truth.notes.is_empty() && opt.part != Part::Rhythm).then(|| notes(&truth.notes, &found)),
         beats: (!truth.beats.is_empty()).then(|| beats(&truth.beats, &clicks.beats)),
         bars: (!truth.bars.is_empty()).then(|| beats(&truth.bars, &bar_lines(clicks))),
@@ -172,11 +259,11 @@ pub fn run(opt: &Options) -> Result<()> {
     for f in files {
         match truth_for(&f)? {
             Some(t) => jobs.push((f, t)),
-            None => eprintln!("skipped (no .jams or .truth.json beside it): {}", f.display()),
+            None => eprintln!("skipped (no .jams, .truth.json or .frames.json beside it): {}", f.display()),
         }
     }
     if jobs.is_empty() {
-        bail!("no recording in {} has its truth beside it (NAME.jams or NAME.truth.json)", opt.dir.display());
+        bail!("no recording in {} has its truth beside it (NAME.jams, NAME.truth.json or NAME.frames.json)", opt.dir.display());
     }
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
     let beat_model = match &opt.beat_model {
@@ -211,11 +298,21 @@ pub fn run(opt: &Options) -> Result<()> {
 
 fn report(lines: &[Line], opt: &Options) -> Result<()> {
     let show = |v: Option<f64>| v.map_or("-".into(), |v| format!("{v:.3}"));
-    out!("{:<36} {:>6} {:>6} {:>6}   {:>6} {:>6}   how", "recording", "right", "found", "notes", "beats", "bars");
+    out!(
+        "{:<36} {:>6} {:>6} {:>6}   {:>6} {:>6}  {:>6} {:>7}   how",
+        "recording",
+        "right",
+        "found",
+        "notes",
+        "beats",
+        "bars",
+        "frets",
+        "fingers"
+    );
     for l in lines {
         let [right, found, f1] = [|m: Marks| m.precision, |m: Marks| m.recall, |m: Marks| m.f1].map(|f| show(l.notes.map(f)));
         let (b, d) = (show(l.beats.map(|m| m.f1)), show(l.bars.map(|m| m.f1)));
-        out!("{:<36} {right:>6} {found:>6} {f1:>6}   {b:>6} {d:>6}   {}", l.name, l.how);
+        out!("{:<36} {right:>6} {found:>6} {f1:>6}   {b:>6} {d:>6}  {:>6} {:>7}   {}", l.name, show(l.positions), show(l.fingers), l.how);
     }
     let mut groups: BTreeMap<&str, Vec<&Line>> = BTreeMap::new();
     for l in lines {
@@ -224,13 +321,25 @@ fn report(lines: &[Line], opt: &Options) -> Result<()> {
     let mut summary = Map::new();
     out!("");
     for (g, ls) in &groups {
-        let mean = |f: fn(&Line) -> Option<Marks>| {
-            let v: Vec<f64> = ls.iter().filter_map(|l| f(l).map(|m| m.f1)).collect();
+        let mean = |f: fn(&Line) -> Option<f64>| {
+            let v: Vec<f64> = ls.iter().filter_map(|l| f(l)).collect();
             (!v.is_empty()).then(|| v.iter().sum::<f64>() / v.len() as f64)
         };
-        let (n, b, d) = (mean(|l| l.notes), mean(|l| l.beats), mean(|l| l.bars));
-        out!("{g:<20} {:>3} recordings  notes {}  beats {}  bars {}", ls.len(), show(n), show(b), show(d));
-        summary.insert(g.to_string(), json!({ "recordings": ls.len(), "notes": n, "beats": b, "bars": d }));
+        let (n, b, d) = (mean(|l| l.notes.map(|m| m.f1)), mean(|l| l.beats.map(|m| m.f1)), mean(|l| l.bars.map(|m| m.f1)));
+        let (positions, fingers) = (mean(|l| l.positions), mean(|l| l.fingers));
+        out!(
+            "{g:<20} {:>3} recordings  notes {}  beats {}  bars {}  frets {}  fingers {}",
+            ls.len(),
+            show(n),
+            show(b),
+            show(d),
+            show(positions),
+            show(fingers)
+        );
+        summary.insert(
+            g.to_string(),
+            json!({ "recordings": ls.len(), "notes": n, "beats": b, "bars": d, "positions": positions, "fingers": fingers }),
+        );
     }
     let summary = Value::Object(summary);
     if let Some(p) = &opt.against {
@@ -250,7 +359,7 @@ fn report(lines: &[Line], opt: &Options) -> Result<()> {
 fn worse(old: &Value, new: &Value) -> Vec<String> {
     let mut out = Vec::new();
     for (g, was) in old.as_object().into_iter().flatten() {
-        for what in ["notes", "beats", "bars"] {
+        for what in ["notes", "beats", "bars", "positions", "fingers"] {
             let Some(was) = was[what].as_f64() else { continue };
             match new[g][what].as_f64() {
                 Some(now) if now >= was - SLACK => {}
@@ -265,6 +374,26 @@ fn worse(old: &Value, new: &Value) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn visual_checks_score_only_observed_contacts_and_keep_the_end_exclusive() {
+        let mut truth = Truth::default();
+        read_frames(
+            &json!({"tuning":"eb","frames":[
+                {"t":0.0,"str":3,"fret":4,"finger":3},
+                {"t":0.1,"str":3,"fret":4,"finger":2},
+                {"t":0.2,"str":3,"fret":4},
+                {"t":0.3,"str":2,"fret":9},
+            ]}),
+            &mut truth,
+        )
+        .unwrap();
+        let mut n = Note::new("bend", 0.0, 0.2, 58);
+        (n.string, n.fret, n.finger) = (Some(3), Some(4), Some(3));
+        assert_eq!(frame_scores(&truth.frames, &[n]), (Some(0.5), Some(0.5)));
+        assert!(read_frames(&json!({"tuning":"eb","frames":[{"t":0,"str":6,"fret":0}]}), &mut Truth::default()).is_err());
+        assert_eq!(worse(&json!({"solo":{"positions":0.9,"fingers":0.6}}), &json!({"solo":{"fingers":0.5}})).len(), 2);
+    }
 
     #[test]
     fn jams_notes_and_beats_are_read() {

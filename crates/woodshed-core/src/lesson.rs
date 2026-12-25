@@ -1252,23 +1252,20 @@ fn mnemonics(ph: &Phrase, ns: &[&Note], p: &[i32], c: &Ctx) -> Vec<Mnemonic> {
                 ),
             ));
         } else {
-            let fretted: Vec<i32> = fr.iter().filter_map(|n| n.fret).filter(|f| *f > 0).collect();
-            let first_str = c.labels.get(fr[0].string.unwrap_or(0)).map_or("", |s| s.as_str());
-            let first_fret = fr[0].fret.unwrap_or(0);
-            if !fretted.is_empty() {
-                // group consecutive notes into hand positions (a 4-fret window each)
-                let mut pos: Vec<(i32, i32)> = Vec::new();
-                for f in &fretted {
-                    match pos.last_mut() {
-                        Some(g) if g.1.max(*f) - g.0.min(*f) <= 4 => {
-                            g.0 = g.0.min(*f);
-                            g.1 = g.1.max(*f);
-                        }
-                        _ => pos.push((*f, *f)),
+            // Use the positions of the fingers seen on the neck. Open strings and
+            // taps do not set the position, even when they are the highest notes.
+            let mut merged: Vec<(i32, i32)> = Vec::new();
+            for n in &fr {
+                if let (Some(p), Some(f)) = (n.hand, n.fret) {
+                    match merged.last_mut() {
+                        Some(g) if g.0 == p => g.1 = g.1.max(f),
+                        _ => merged.push((p, f)),
                     }
                 }
-                let merged: Vec<(i32, i32)> =
-                    pos.iter().enumerate().filter(|(k, g)| *k == 0 || **g != pos[k - 1]).map(|(_, g)| *g).collect();
+            }
+            let first_str = c.labels.get(fr[0].string.unwrap_or(0)).map_or("", |s| s.as_str());
+            let first_fret = fr[0].fret.unwrap_or(0);
+            if !merged.is_empty() {
                 let text = if merged.len() == 1 {
                     format!(
                         "One hand position: index finger at fret {}{}. First note: {first_str} string, fret {first_fret}.",

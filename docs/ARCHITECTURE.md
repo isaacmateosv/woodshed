@@ -45,7 +45,7 @@ The data model (`types.rs`) is JSON-compatible with the web prototype, so a song
 | Tempo and beats | `tempo.rs` | Autocorrelation tempo with a log-normal prior, then dynamic-programming beat tracking (Ellis 2007) and a downbeat from kick accents |
 | Chords | `chords.rs` | Treble and bass chroma per beat, harmonic templates and Viterbi over beats with a change penalty |
 | Strums | `strums.rs` | Mid-band spectral flux, gated by tonal evidence so drums do not count as strums |
-| Fingering | `fretboard.rs` | Viterbi over hand states (string, fret, index-finger position) with reach, shift-speed and legato limits; see below |
+| Fingering | `fretboard.rs` | Viterbi over string, fret, index position and finger, with costs for reach, shift speed and broken connections |
 
 ## Choosing who listens (`scout.rs`, `plan.rs`, `engines.rs`, `referee.rs`)
 
@@ -92,12 +92,15 @@ the player picks half or double time next to the tempo (`paced`), and the lesson
 
 ### `woodshed bench`
 
-Scores the analysis on a folder of recordings with their truth beside them (`NAME.jams`, or
-`NAME.truth.json`, a song corrected by hand). `NAME.GROUP.wav` is averaged by group. `--save` and
-`--against` make it a gate: it fails when any group gets worse. `--recorded` judges a model from
-answers computed elsewhere, inside the real plan, before anyone ports it.
+Scores a folder of recordings against `NAME.jams`, a corrected song in `NAME.truth.json`,
+or [manual video observations](fingering-audit.md#checking-your-own-footage) in
+`NAME.frames.json`. Annotations are scored after fingering. The position score requires
+the correct string and fret while a note sounds. The finger score additionally requires
+the labelled finger. Results for `NAME.GROUP.wav` are averaged by group. `--save` and
+`--against` catch declining scores. `--recorded` evaluates a model from answers
+computed elsewhere.
 
-An engine or a rule gets in only if it wins here. Twelve GuitarSet solos, as recorded, through a
+Earlier pitch and onset tests used twelve GuitarSet solos, as recorded, through a
 simulated amplifier, and with a band 15 dB below; note F1 (pitch, and start within 50 ms):
 
 | | clean | driven | driven + band |
@@ -110,27 +113,35 @@ The distortion is simulated and the set is small, and the thresholds were set lo
 same files: real driven recordings have to confirm it. Beats on these unaccompanied solos score
 only about 0.5, the weakest number here.
 
-## Fingering: only what a hand can play
+## From pitch to fretting fingers
 
-`assign_fingering` chooses, for every note, a string, a fret and where the index finger sits.
-The limits come from hands, not from the music:
+For lead guitar, `clean_lead` checks short fragments under 100 ms with confidence below 0.3.
+It compares the upper partials of the tracked pitch with its harmonic energy. Bends, slides
+and locked notes bypass the check. A short octave with its own clear attack can survive
+octave correction. Repeated peaks or a repeating pattern help distinguish taps from string
+skips. A slide starts at the estimated beginning of the glide between pitch plateaus.
 
-- **Reach.** A position covers 3–4 frets comfortably and 4–6 at most, wider higher up the neck
-  where frets are narrower; a bass gets one fret less (`reach`). Stretches cost, past the limit
-  is not a state at all.
-- **Shift speed.** Moving the hand by n frets takes `shift_time(n)` (50 ms plus 12 ms a fret).
-  A jump that does not fit between two notes is impossible, unless the note slides there.
-- **One shape at a time.** Notes that sound together go on different strings under one position.
-- **Legato stays under the fingers.** A hammer-on or pull-off keeps both notes on one string
-  inside the hand (or after a tap); a slide stays on its string. A pull-off never lands on another
-  string. When no reading allows it, the note is shown as picked, because that is how it is played.
-- **The neck ends.** Frets past 22 (21 on bass) cost a lot; past 24 there are only harmonics.
+`assign_fingering` searches a whole line. Each state records the string, fret, index position
+and finger. Open strings and taps leave the fretting hand free to move. The costs favour
+staying in position while a note rings, repeating a note with the same finger, avoiding a
+wide gap between ring and little fingers, and leaving support behind bends.
 
-`fingering_problems` checks the same rules independently of the optimiser, and
-`tests/playable.rs` holds the optimiser to it: on the goldens, on hand-written cases (fast runs,
-chords, pull-offs, the top of the neck) and on 1200 random phrases over four tunings. On a real
-song the previous optimiser produced 30 impossible moves in the solo and 8 in the bass line; this
-one produces none, and keeps nine in ten of the hammer-ons and pull-offs the ear heard.
+- **Reach** varies with fret spacing and instrument. The bass favours fingers 1, 2 and 4
+  low on the neck. Frets past 22 on guitar or 21 on bass cost extra, with a limit of 24.
+- **Shifts** have a nominal cost of 50 ms plus 12 ms per fret of travel. The search
+  considers both onset spacing and the silence available to move.
+- **Legato** requires a connected change on one string. Two fretted notes in a hammer-on
+  or pull-off need ordered fingers in one position. A slide uses one finger and moves the
+  hand by the same distance as the pitch. A broken connection reverts to a picked note
+  unless the user locked the note.
+- **Chords** use separate voicings. In drop tunings a partial shape can leave the low
+  string silent where a full barre would require one finger at two frets. The low strings
+  still work together for one-finger drop power chords.
+
+The estimates describe a typical reach. If every path conflicts with a constraint the search
+can still return the least costly path. `fingering_problems` checks the result independently.
+`tests/playable.rs` exercises the example lessons, specific transitions and 1,800 random
+phrases in six tunings. See the [fingering audit](fingering-audit.md) for measurements.
 
 ### Turning the neck
 
@@ -271,7 +282,18 @@ out at **11.0 dB** SDR from `htdemucs_6s`'s guitar stem against **0.0 dB** from 
 flatters it somewhat; not by 11 dB.) The six-stem model is smaller, 115 MB against 174 MB. The
 Rust pipeline matches PyTorch's normalised `apply_model` at 74–94 dB on all six stems. The app
 mixes the six as Drums, Bass, Guitars, Keys, Vocals and Everything else; guitar parts are analysed
-from the Guitars stem.
+from the Guitars stem by default.
+
+For lead analysis, the desktop and CLI auto mode pass the original mono section to
+`transcribe_checked`. At a guitar-to-mix energy ratio below 0.01 the listener compares
+both transcriptions. Only a substantial improvement in confident note duration together
+with fragmentation or lost sustain switches the lesson to the mix. The returned
+`settings.stem` records the selected input. A fallback skips the unreliable stereo stem
+views. The mixer and exported stems remain untouched. See the [measurement and limits](fingering-audit.md#model-comparison).
+
+An imported track keeps separate guitar and bass tunings. Reanalysis increments a
+generation number. Replies for a previous generation cannot change the guide, lesson,
+progress indicator or stereo voices. The examples retain their written positions.
 
 **What was considered and not adopted.** The band-split RoFormer family is clearly stronger: on
 MVSep's guitar test set BS-RoFormer SW reaches about 9.1 dB guitar SDR where Demucs 6-stem gets
@@ -285,13 +307,13 @@ Two separators, chosen with `--engine` (default `auto`):
 | | HTDemucs (default) | MDX-Net (fallback) |
 |---|---|---|
 | Model | Hybrid Transformer Demucs, Meta AI, MIT licence | KUIELab MDX-Net "A", one model per stem, CC BY 4.0 (the files are byte for byte those of the authors' Zenodo record) |
-| Stems | drums, bass, other (guitars and keys), vocals, in one pass | bass, or other |
+| Stems | drums, bass, other, vocals, guitar and piano in one pass | bass, or other (guitars and keys) |
 | Size | 115 MB model + onnxruntime library (25–45 MB) | 29.7 MB per stem |
 | Runtime | onnxruntime 1.31.1, Microsoft's release build, loaded at run time | tract, pure Rust |
 | Speed (4 cores) | about half the track's length | about the track's length |
 | Platforms | Linux x64/arm64, macOS arm64, Windows x64/arm64 | everywhere |
 
-**Why two.** The user asked for separation that holds up in heavy mixes. On a dense test mix with known stems (distorted guitar, keys, drums and bass at once), signal-to-distortion ratio in dB:
+**Historical comparison.** An earlier dense test measured the combined guitar and keyboard stem alongside bass. The table gives signal-to-distortion ratios in dB. The separate guitar output in the six-source model needs its own evaluation.
 
 | | bass | other (guitars, keys) |
 |---|---|---|
@@ -299,7 +321,7 @@ Two separators, chosen with `--engine` (default `auto`):
 | MDX-Net A | 8.6 | 3.2 |
 | HTDemucs | **11.9** | **14.9** |
 
-MDX-Net hardly separates guitars from keys and drums in a dense mix; HTDemucs does. MDX-Net stays as the fallback where onnxruntime has no build (Intel Macs) and for people who want no native library at all.
+MDX-Net remains available on platforms without an onnxruntime build and for users who prefer a pure Rust runtime.
 
 **HTDemucs signal path** (`src/demucs.rs`, a port of `demucs.htdemucs` and `demucs.apply`):
 
@@ -373,7 +395,7 @@ The app is an egui window around the same core. Decoding, analysis, separation a
 ### Playback engine (`engine.rs`)
 
 - **One clock.** The audio callback owns playback. It renders at 44.1 kHz, and the UI only sends commands (play, stop, gains, click) over a lock-free channel and reads the position from atomics. A linear resampler adapts to the device's own rate.
-- **Sources, not a premixed buffer.** The mix (or the four stems) and the synth guide are cut at the same positions and summed in the callback. A gain change, such as *Focus* or a stem slider, is heard within one buffer, with no re-render. Old buffers are passed back to the UI thread to be freed, so the callback never deallocates.
+- **Sources, not a premixed buffer.** The mix (or the six stems) and the synth guide are cut at the same positions and summed in the callback. A gain change, such as *Focus* or a stem slider, is heard within one buffer, with no re-render. Old buffers are passed back to the UI thread to be freed, so the callback never deallocates.
 - **Count-in and click.** Clicks are scheduled in song time from the beat grid, with an accent on the downbeat, and stretched along with the music.
 - **One playhead.** Play goes from the playhead to the end of the song; *Repeat* gives the engine a stretch to go round in instead. Pausing leaves the playhead where the sound stopped. Whatever stops, jumps or goes round fades into what comes next, so nothing clicks.
 - **Runs.** Each press of play has its own number, and the engine reports its position and its end together with that number. The UI can then tell "this has ended" from "the engine has not got to it yet", which look the same in the atomics for a moment.
@@ -411,7 +433,7 @@ The neck can show what the hands do while the music plays. It is meant to teach,
 - **Ringing.** A struck string vibrates between the fret that stops it and the bridge: a node at the fret and a blur band toward the bridge. The band decays while the note sounds, then damps quickly. A pick or strum first pulls the string aside for 40 ms.
 - **Techniques.** A bend pushes the string toward its neighbour, along the note's own pitch contour when the analysis has one; a full bend moves it most of the way. Release and prebend follow from the note, and finger vibrato rocks it. A slide moves the finger along the neck. A hammer-on lands hard (the dot swells), a tap sends out a ring, and a pull-off flicks off sideways. Each gets a short label while it happens.
 - **Strums.** A hit's direction comes from the beat grid: on the eighth-note beats it is down, between them up. A down-stroke reaches the low strings first and plays every string of the chord shape. An up-stroke is lighter and catches the top four. Strings are 18 ms apart, so the sweep is visible, and muted strings (×) stay still.
-- **The fretting hand** (`hand.rs`). `hand.rs` says what each finger does; `glove.rs` gives it a body: a skeleton with an adult hand's bone lengths, solved from the fingertip back to the knuckle. Each finger is one chain of rounded bones from the wrist to the tip, joined without a seam, and melts into the back of the hand around its knuckle; the light follows the surface smoothly along the chain, so no joint shows as a ring. It is painted on the CPU into one translucent picture (overlapping parts are no more solid than one, and a pixel on a finger's edge is shared with whatever is behind it), and a finger's number moves out of the way of the notes. The hand plays exactly the tab's fingering: `assign_fingering` keeps the hand position its search chose for each note (`Note::hand`, never saved), and `finger_for` turns it into a finger, one per fret, the little finger taking the stretches. A bend takes strength: the ring finger plays it in the little finger's place unless it is needed on its own fret around that time, and the finger behind the bending one helps to push the string. `hand::plan` adds what a player does between notes: a repeated note keeps the finger down, a hammer-on leaves the lower finger in place, a pull-off finds it already waiting, and a slide is one finger that carries the hand. `hand::at` is pure and continuous in song time; a test plays 60 random lines at 2 ms steps and allows no jump. On the chord page `hand::chord` holds the shape, a barre laid flat. While stopped, the hand holds the phrase's first note. It has its own switch (F), because it covers some of the labels.
+- **The fretting hand** (`hand.rs`). Each line caches a press plan when its lesson is built. The search supplies `Note::hand` and `Note::finger`, both derived and omitted from saved songs. The hand, finger labels and lesson use those choices. A repeated note can stay down, a pull-off prepares the lower finger, and an open string clears the fingers above it. The string and fingertip call the same `motion::fret_at` for a slide. A recorded pitch curve already includes vibrato. When no curve is available the renderer estimates the gesture. The palm follows nearby strings while the fingertips move independently. `glove.rs` solves the joints from each fingertip back to the knuckle and paints a translucent hand. The F key toggles it. On the chord page `hand::chord` lays a barre flat.
 - **Player's eye** (`camera.rs`). The eye sits over the end of the neck, about half a metre away, on the bass side. That place is a judgement, not a measurement of any player. Framing a stretch of neck only zooms and crops, so the perspective stays the eye's own.
 - **The pulse** (`tempo::steady_pulse`). `grid` follows the playing, which suits the lesson; a click must keep time. The pulse takes its tempo from how periodic the kick and bass are and its phase from a tight beat tracker, and is one for all parts of the song. None when the tempo changes or a bar is counted in eighths: the click then follows `grid`.
 - **The click** (`engine.rs`) ducks the music by about 10 dB for some 30 ms. A louder click alone would not do: a modern master is already at full scale.

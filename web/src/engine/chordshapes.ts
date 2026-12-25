@@ -1,7 +1,7 @@
 // Guitar chord voicings: what to finger for a recognised chord, for diagrams, play-along audio
 // and change drills. Open shapes first (what most players learn first), then movable E-form and
-// A-form barre shapes; power chords on the 6th or 5th string; drop tunings get the low string
-// re-fretted. Shapes are written for standard tuning and shifted for the player's tuning.
+// A-form barre shapes; power chords on the 6th or 5th string; drop tunings use partial shapes
+// and one-finger power chords. Shapes are written for standard tuning and shifted for the player's tuning.
 
 import type { ChordQuality, Tuning } from './types.ts';
 
@@ -82,20 +82,29 @@ export function tuningOffset(t: Tuning): { shift: number; drop: number } {
   return { shift, drop };
 }
 
+function withLowStringMuted(s: Shape): Shape {
+  const barre = s.barre && { ...s.barre, from: s.barre.from + 1, to: s.barre.to + 1 };
+  return { ...s, frets: [null, ...s.frets], fingers: [null, ...s.fingers], barre };
+}
+
 /**
  * The shape to finger for a sounding chord. Open shape when one exists (at the shifted name),
  * otherwise the lower of the E-form and A-form barres. Returns undefined for bass tunings or
  * chord types with no shape here.
  */
 export function chordShape(root: number, q: ChordQuality, t: Tuning): Shape | undefined {
-  if (q === 'N' || t.strings.length !== 6) return undefined;
+  if (t.strings.length === 7) {
+    const shape = chordShape(root, q, { ...t, strings: t.strings.slice(1) });
+    return shape && withLowStringMuted(shape);
+  }
+  if (q === 'N' || t.strings.length !== 6 || t.id.startsWith('bass')) return undefined;
   const { shift, drop } = tuningOffset(t);
   const r = (((root - shift) % 12) + 12) % 12; // shape name in standard tuning
   const adapt = (tpl: Tpl, base: number, form: string, barreFrom?: number): Shape => {
     const frets = tpl.frets.map(f => (f === null ? null : f + base));
-    // drop tunings: the low string is tuned down, so fret it higher to keep the same note
-    if (drop && frets[0] !== null) frets[0] = frets[0]! + drop;
     const fingers = tpl.fingers.slice();
+    // A barre cannot stop the bass string two frets higher than the treble.
+    if (drop) frets[0] = fingers[0] = null;
     const sh: Shape = { frets, fingers, form, shapeRoot: r };
     if (barreFrom !== undefined && base > 0) {
       const used = frets.map((f, i) => (f === base && fingers[i] === 1 ? i : -1)).filter(i => i >= 0);
@@ -114,7 +123,7 @@ export function chordShape(root: number, q: ChordQuality, t: Tuning): Shape | un
   const fE = (((r - 4) % 12) + 12) % 12 || 12;   // root fret on the low E string (1..12)
   const fA = (((r - 9) % 12) + 12) % 12 || 12;   // root fret on the A string
   const e = EFORM[q], a = AFORM[q];
-  if (e && (!a || fE <= fA)) return adapt(e, fE, q === '5' ? 'power chord, 6th-string root' : 'E-form barre', 0);
+  if (e && (!a || fE <= fA) && !(drop && q === 'maj7')) return adapt(e, fE, q === '5' ? 'power chord, 6th-string root' : 'E-form barre', 0);
   if (a) return adapt(a, fA, q === '5' ? 'power chord, 5th-string root' : 'A-form barre', 1);
   if (e) return adapt(e, fE, 'E-form barre', 0);
   return undefined;
@@ -144,6 +153,8 @@ const EASY: Record<string, { label: string; note: string; frets: (number | null)
 
 /** Smaller stand-ins for a barre chord (none when the regular shape is already easy). */
 export function easierShapes(root: number, q: ChordQuality, t: Tuning): { label: string; note: string; shape: Shape }[] {
+  if (t.strings.length === 7) return easierShapes(root, q, { ...t, strings: t.strings.slice(1) })
+    .map(e => ({ ...e, shape: withLowStringMuted(e.shape) }));
   if (t.strings.length !== 6) return [];
   const main = chordShape(root, q, t);
   if (!main || shapeDifficulty(main) < 3) return [];
@@ -174,7 +185,7 @@ export function shapeDifficulty(sh: Shape): number {
 /** Fingers that move (or lift) when changing from one shape to the next: a change-drill cost. */
 export function changeCost(a: Shape, b: Shape): number {
   let moves = 0;
-  for (let i = 0; i < 6; i++) if (a.frets[i] !== b.frets[i] || a.fingers[i] !== b.fingers[i]) moves++;
+  for (let i = 0; i < Math.max(a.frets.length, b.frets.length); i++) if (a.frets[i] !== b.frets[i] || a.fingers[i] !== b.fingers[i]) moves++;
   const jump = Math.abs(Math.min(...a.frets.map(f => f ?? 99)) - Math.min(...b.frets.map(f => f ?? 99)));
   return moves + (a.barre || b.barre ? 1 : 0) + Math.min(3, jump / 3);
 }

@@ -128,6 +128,7 @@ enum BeatAsk {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Labels {
+    Fingers,
     Degrees,
     Names,
 }
@@ -162,6 +163,9 @@ pub struct App {
     in_err: Option<String>,
     track: Option<Track>,
     loading: bool,
+    analysis_epoch: u64,
+    guitar_tuning: String,
+    bass_tuning: String,
     parts: [PartState; 3],
     part: Part,
     stems: Option<Vec<[Arc<[f32]>; 2]>>,
@@ -276,6 +280,9 @@ impl App {
             in_err: None,
             track: None,
             loading: false,
+            analysis_epoch: 0,
+            guitar_tuning: "std".into(),
+            bass_tuning: "bass".into(),
             parts: [PartState::Waiting, PartState::Waiting, PartState::Waiting],
             part: Part::Lead,
             stems: None,
@@ -370,7 +377,11 @@ impl App {
             solid: f("handSolid").map_or(usual.solid, |v| (v as f32).clamp(0.2, 1.0)),
             strings: b("motion").unwrap_or(usual.strings),
             scale: b("scale").unwrap_or(usual.scale),
-            labels: if v.get("labels").and_then(|x| x.as_str()) == Some("names") { Labels::Names } else { usual.labels },
+            labels: match v.get("labels").and_then(|x| x.as_str()) {
+                Some("names") => Labels::Names,
+                Some("fingers") => Labels::Fingers,
+                _ => usual.labels,
+            },
         };
         self.lefty = b("leftHanded").unwrap_or(false);
         // 0.1.6 and earlier counted in unless told not to, and saved that as "countIn"
@@ -387,7 +398,7 @@ impl App {
             "speed": self.speed, "latencyMs": self.latency_ms, "latencyMeasured": self.latency_measured, "checkUpdates": self.check_updates, "leftHanded": self.lefty,
             "countInFirst": self.count_in, "metronome": self.metronome, "output": self.out_name, "input": self.in_name,
             "neckView": on.view.id(), "hand": on.hand, "handSolid": on.solid, "motion": on.strings, "scale": on.scale,
-            "labels": if on.labels == Labels::Names { "names" } else { "degrees" },
+            "labels": match on.labels { Labels::Names => "names", Labels::Fingers => "fingers", Labels::Degrees => "degrees" },
         });
         if let Some(d) = p.parent() {
             let _ = std::fs::create_dir_all(d);
@@ -570,7 +581,7 @@ impl App {
         self.voice = v;
         self.regroup();
         if let (Some(t), Some(s)) = (&self.track, self.study_of(Part::Lead)) {
-            session::render_guide(Part::Lead, s.tr(), t.secs(), self.tx.clone(), self.wake.clone());
+            session::render_guide(self.analysis_epoch, Part::Lead, s.tr(), t.secs(), self.tx.clone(), self.wake.clone());
         }
     }
 
@@ -579,11 +590,8 @@ impl App {
     fn open_track(&mut self, t: Track) {
         self.stop();
         self.parts = [PartState::Waiting, PartState::Waiting, PartState::Waiting];
-        self.guides = [None, None, None];
-        self.stories = [None, None, None];
-        self.voices.clear();
-        self.voice = 0;
-        self.sides.clear();
+        self.guitar_tuning = "std".into();
+        self.bass_tuning = "bass".into();
         self.pace = Pace::AsHeard;
         (self.cursor, self.origin, self.scrub, self.sel) = (0.0, 0.0, None, 0);
         self.score = None;
@@ -593,7 +601,6 @@ impl App {
         }
         self.mix = Mix::ORIGINAL;
         self.track = Some(t);
-        self.push_sources();
         self.analyse_all();
     }
 
@@ -628,11 +635,12 @@ impl App {
             for p in self.parts.iter_mut() {
                 let PartState::Ready(s) = p else { continue };
                 match s.as_mut() {
-                    Study::Line { tr, lesson }
+                    Study::Line { tr, lesson, plan }
                         if (lesson.key.tonic, lesson.key.quality) != (k.tonic, k.quality)
                             || lesson.phrases.iter().any(|p| p.key.is_some()) != !sections.is_empty() =>
                     {
                         **lesson = woodshed_core::lesson::build_lesson(tr, &ov);
+                        *plan = hand::plan(&tr.notes, woodshed_core::fretboard::is_bass(&lesson.tuning));
                     }
                     Study::Chords { tr, lesson } if (lesson.key.tonic, lesson.key.quality) != (k.tonic, k.quality) => {
                         **lesson = build_chord_lesson(tr, &ov);
@@ -650,13 +658,10 @@ impl App {
             let mut tr2 = s.tr().clone();
             tr2.notes = h.clone();
             tr2.harmony = None;
-            let lesson = Box::new(woodshed_core::lesson::build_lesson(&mut tr2, &ov));
-            voices.push(("Guitar 2 · lower line".into(), Box::new(Study::Line { tr: tr2, lesson })));
+            voices.push(("Guitar 2 · lower line".into(), Box::new(Study::line(tr2, &ov))));
         }
         for (label, tr) in &self.sides {
-            let mut tr = tr.clone();
-            let lesson = Box::new(woodshed_core::lesson::build_lesson(&mut tr, &ov));
-            voices.push((label.clone(), Box::new(Study::Line { tr, lesson })));
+            voices.push((label.clone(), Box::new(Study::line(tr.clone(), &ov))));
         }
         if voices.len() != self.voices.len() {
             self.voice = 0;
@@ -682,7 +687,14 @@ impl App {
     }
 
     fn analyse_all(&mut self) {
-        // the sides are heard again with the rest
+        // A late guide or panned voice from a previous tuning must never
+        // replace the newly requested lesson.
+        self.analysis_epoch += 1;
+        self.guides = [None, None, None];
+        self.stories = [None, None, None];
+        self.voices.clear();
+        self.voice = 0;
+        self.push_sources();
         self.sides.clear();
         self.heard_sides.clear();
         self.heard = [None, None, None];
@@ -696,7 +708,8 @@ impl App {
             }
             self.parts[idx(p)] = PartState::Running("Starting".into(), 0.0);
             let stem = self.stems.as_ref().map(|s| s[stem_of(p)].clone());
-            session::analyse(t, p, stem, self.tx.clone(), self.wake.clone());
+            let tuning = if p == Part::Bass { &self.bass_tuning } else { &self.guitar_tuning };
+            session::analyse(self.analysis_epoch, t, p, tuning.clone(), stem, self.tx.clone(), self.wake.clone());
         }
     }
 
@@ -743,6 +756,7 @@ impl App {
 
     fn handle(&mut self, m: Msg) {
         match m {
+            Msg::Progress(id, ..) | Msg::Analysed(id, ..) | Msg::Sides(id, ..) | Msg::Guide(id, ..) if id != self.analysis_epoch => {}
             Msg::Loaded(Ok(t)) => {
                 self.loading = false;
                 self.open_track(t);
@@ -751,12 +765,12 @@ impl App {
                 self.loading = false;
                 self.say(&format!("{e:#}"));
             }
-            Msg::Progress(p, stage, f) => {
+            Msg::Progress(_, p, stage, f) => {
                 if matches!(self.parts[idx(p)], PartState::Running(..)) {
                     self.parts[idx(p)] = PartState::Running(stage, f);
                 }
             }
-            Msg::Analysed(p, r) => {
+            Msg::Analysed(_, p, r) => {
                 self.parts[idx(p)] = match r {
                     Ok(mut s) => {
                         self.heard[idx(p)] = Some(s.tr().clone());
@@ -764,23 +778,23 @@ impl App {
                             s = session::study_of(at_pace(s.tr(), self.pace));
                         }
                         if let Some(t) = &self.track {
-                            session::render_guide(p, s.tr(), t.secs(), self.tx.clone(), self.wake.clone());
+                            session::render_guide(self.analysis_epoch, p, s.tr(), t.secs(), self.tx.clone(), self.wake.clone());
                         }
                         PartState::Ready(Box::new(s))
                     }
                     Err(e) => PartState::Failed(format!("{e:#}")),
                 };
                 self.agree_on_song();
-            }
-            Msg::Sides(v, from_stem) => {
-                // only for the analysis on screen (a late answer from before a separation is dropped)
-                if from_stem == self.stems.is_some() {
-                    self.sides = v.iter().map(|(l, tr)| (l.clone(), at_pace(tr, self.pace))).collect();
-                    self.heard_sides = v;
-                    self.agree_on_song();
+                if p == self.part {
+                    self.regroup();
                 }
             }
-            Msg::Guide(p, g) => {
+            Msg::Sides(_, v) => {
+                self.sides = v.iter().map(|(l, tr)| (l.clone(), at_pace(tr, self.pace))).collect();
+                self.heard_sides = v;
+                self.agree_on_song();
+            }
+            Msg::Guide(_, p, g) => {
                 self.guides[idx(p)] = Some(g);
                 if p == self.part {
                     self.push_sources();
@@ -811,7 +825,7 @@ impl App {
                 // focus on the studied part by default once the stems exist
                 self.mix = focus_mix(self.part, true);
                 self.push_sources();
-                self.say("Separated. Each part is analysed again from its own stem.");
+                self.say("Separated. Checking the parts against the new stems.");
                 self.analyse_all();
             }
             Msg::Update(r, manual) => {
@@ -1629,7 +1643,7 @@ impl App {
             _ => {
                 if ui
                     .button("Separate stems")
-                    .on_hover_text("Split the track into drums, bass, guitars, keys and vocals, on this computer (HTDemucs, 6 stems). Then each part is analysed from its own stem, and you can solo, mute or bring forward any of them.")
+                    .on_hover_text("Split the track into drums, bass, guitars, keys and vocals, on this computer (HTDemucs, 6 stems). You can solo, mute or bring forward any part. A very weak lead stem is checked against the original mix.")
                     .clicked()
                 {
                     self.start_separation();

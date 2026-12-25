@@ -126,7 +126,7 @@ export function TabStaff({ notes, tuning, beats, bpb, downbeat, pos, sel, onSel,
   const beatLines: { b: number; bar: boolean }[] = [];
   for (let b = b0; b <= b1; b++) beatLines.push({ b, bar: (((b - downbeat) % bpb) + bpb) % bpb === 0 });
   const playX = pos !== null && notes.length && pos >= notes[0].t - 0.6 && pos <= (last ? last.t + last.d + 0.6 : 0) ? xAt(beatPosition(pos, beats)) : null;
-  const active = pos === null ? -1 : notes.findIndex(n => pos >= n.t && pos < n.t + Math.max(n.d, 0.08));
+  const active = pos === null ? -1 : notes.findIndex(n => pos >= n.t && pos < n.t + n.d);
 
   useEffect(() => {
     const el = wrap.current;

@@ -23,8 +23,8 @@ pub struct Plan {
     pub beats: Option<EngineId>,
 }
 
-/// `notes`, `beats`: the best engine at hand for each, if any. A beat engine is always preferred:
-/// it was better on every kind of recording tried, and says itself when it hears no beat.
+/// Prefer an installed beat engine for beat and downbeat timing. A stable
+/// beat can still be interpreted at half or double the intended tempo.
 pub fn plan(scene: &Scene, notes: Option<EngineId>, beats: Option<EngineId>) -> Plan {
     let (notes, why) = note_plan(scene, notes);
     Plan { notes, why, beats }

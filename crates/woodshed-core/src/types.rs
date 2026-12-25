@@ -152,6 +152,9 @@ pub struct Note {
     /// Worked out with the fingering, never saved: it follows from the notes.
     #[serde(skip)]
     pub hand: Option<i32>,
+    /// Fretting finger chosen together with the position (1 = index, 4 = little).
+    #[serde(skip)]
+    pub finger: Option<u8>,
     /// user-edited: never re-fingered or dropped
     #[serde(default, skip_serializing_if = "is_false")]
     pub locked: bool,
@@ -180,6 +183,7 @@ impl Note {
             string: None,
             fret: None,
             hand: None,
+            finger: None,
             locked: false,
         }
     }

@@ -516,7 +516,6 @@ pub fn segment(input: &ContourInput, opt: &SegmentOptions) -> Segmented {
 
         for k in 1..pls.len() {
             let (pa, pb) = (pls[k - 1], pls[k]);
-            let glide_frames = pb.a - pa.b;
             let from_base = pb.level - base as f64;
             let step = pb.level - pa.level;
             if pb.vib {
@@ -574,8 +573,9 @@ pub fn segment(input: &ContourInput, opt: &SegmentOptions) -> Segmented {
                 bent = 0.0;
                 continue;
             }
-            // a slide to a new note
-            let split = pa.b + (glide_frames >> 1);
+            // Keep the whole glide on the destination note. Its contour drives both the
+            // string and the fingertip, so splitting halfway through would lose the attack.
+            let split = g0.saturating_sub((g1 - g0 + 1).div_ceil(3)).clamp(pa.b, pb.a);
             cur.d = (split - cur_start) as f64 * hop;
             cur.cont = Some(contour(&m, cur_start, split, cur.p, hop));
             notes.push(cur);
@@ -687,7 +687,16 @@ pub fn segment(input: &ContourInput, opt: &SegmentOptions) -> Segmented {
     if merged.len() >= 3 {
         for i in 1..merged.len() - 1 {
             let (ap, np, bp, nd) = (merged[i - 1].p, merged[i].p, merged[i + 1].p, merged[i].d);
-            if nd > 0.2 || (ap - bp).abs() > 2 {
+            // A short octave with a clear attack can be deliberate (string skip, tap).
+            // Correct only a continuous, weak excursion, never across a rest.
+            let n = &merged[i];
+            if nd > 0.2
+                || (ap - bp).abs() > 2
+                || n.conf >= 0.6
+                || n.t - merged[i - 1].end() > 0.035
+                || merged[i + 1].t - n.end() > 0.035
+                || evidence.get(&n.id).is_some_and(|e| e.os >= 6.0 && e.rise >= opt.pick_db)
+            {
                 continue;
             }
             for o in [12, -12] {
@@ -862,9 +871,8 @@ pub fn refine_articulation(notes: &mut [Note], evidence: Option<&HashMap<String,
             Articulation::Pull
         };
     }
-    // taps: in a fast run, a short peak note that falls at least 5 semitones straight onto the
-    // next note, or within 3 notes when the run loops a cell, as tapping licks do. Then any other
-    // peak of that run on the same pitch is the tapping finger coming back to the same fret.
+    // A single wide interval can be a picked string skip. Require a recurring peak or a
+    // repeated cell before assigning it to the picking hand.
     let is_peak = |notes: &[Note], i: usize| -> bool {
         if i == 0 || i + 1 >= notes.len() {
             return false;
@@ -911,31 +919,30 @@ pub fn refine_articulation(notes: &mut [Note], evidence: Option<&HashMap<String,
         }
         notes[i].p - lowest
     };
-    let mut taps: Vec<usize> = Vec::new();
-    let mut tap_pitch: HashMap<i64, Vec<i32>> = HashMap::new();
+    let mut peaks = HashMap::new();
+    let mut taps = vec![false; len];
     if len >= 2 {
         for i in 1..len - 1 {
-            if is_peak(notes, i) && (notes[i].p - notes[i + 1].p >= 5 || (drop_within3(notes, i) >= 5 && cycles(notes, run_id[i]))) {
-                if !taps.contains(&i) {
-                    taps.push(i);
-                }
-                tap_pitch.entry(run_id[i]).or_default().push(notes[i].p);
+            if is_peak(notes, i) && drop_within3(notes, i) >= 5 {
+                *peaks.entry((run_id[i], notes[i].p)).or_insert(0) += 1;
             }
         }
         for i in 1..len - 1 {
-            if is_peak(notes, i) && tap_pitch.get(&run_id[i]).is_some_and(|s| s.contains(&notes[i].p)) && !taps.contains(&i) {
-                taps.push(i);
+            if is_peak(notes, i)
+                && let Some(&count) = peaks.get(&(run_id[i], notes[i].p))
+            {
+                taps[i] = count >= 2 || cycles(notes, run_id[i]);
             }
         }
     }
-    // a run with taps is played entirely legato
-    let mut tap_runs: Vec<i64> = Vec::new();
-    for &i in &taps {
-        notes[i].art = Articulation::Tap;
-        tap_runs.push(run_id[i]);
-    }
+    // Limit the inference to the pull-off and return within the cell. A tap later in a
+    // fast phrase says nothing about how its first notes were attacked.
     for i in 1..len {
-        if taps.contains(&i) || !tap_runs.contains(&run_id[i]) || run_id[i - 1] != run_id[i] {
+        if taps[i] {
+            notes[i].art = Articulation::Tap;
+            continue;
+        }
+        if run_id[i] < 0 || !(i.saturating_sub(2)..i).any(|j| taps[j] && run_id[j] == run_id[i]) {
             continue;
         }
         let pp = notes[i - 1].p;

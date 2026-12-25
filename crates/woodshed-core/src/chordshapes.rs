@@ -1,7 +1,7 @@
 //! Guitar chord voicings: what to finger for a recognised chord, for diagrams, play-along audio
 //! and change drills. Open shapes first (what most players learn first), then movable E-form and
-//! A-form barre shapes; power chords on the 6th or 5th string; drop tunings get the low string
-//! re-fretted. Shapes are written for standard tuning and shifted for the player's tuning.
+//! A-form barre shapes; power chords on the 6th or 5th string; drop tunings use partial shapes
+//! and one-finger power chords. Shapes are written for standard tuning and shifted for the player's tuning.
 
 use serde::{Deserialize, Serialize};
 
@@ -148,13 +148,13 @@ pub fn chord_shape(root: i32, q: ChordQuality, t: &Tuning) -> Option<Shape> {
     let r = (root - shift).rem_euclid(12) as usize; // shape name in standard tuning
     let adapt = |tpl: (Row, Row), base: i32, form: &str, barre_from: Option<usize>| -> Shape {
         let mut frets: Vec<Option<i32>> = tpl.0.iter().map(|f| f.map(|v| v + base)).collect();
-        // drop tunings: the low string is tuned down, so fret it higher to keep the same note
-        if drop != 0
-            && let Some(f0) = frets[0]
-        {
-            frets[0] = Some(f0 + drop);
+        let mut fingers = tpl.1.to_vec();
+        // Moving only the bass end of a barre would put the same finger at two
+        // frets. Mute that string and keep the root on the upper strings.
+        if drop != 0 {
+            frets[0] = None;
+            fingers[0] = None;
         }
-        let fingers = tpl.1.to_vec();
         let mut sh = Shape { frets, fingers, barre: None, form: form.into(), shape_root: r };
         if barre_from.is_some() && base > 0 {
             let used: Vec<usize> = (0..6).filter(|&i| sh.frets[i] == Some(base) && sh.fingers[i] == Some(1)).collect();
@@ -192,6 +192,7 @@ pub fn chord_shape(root: i32, q: ChordQuality, t: &Tuning) -> Option<Shape> {
     let (e, a) = (e_form(q), a_form(q));
     if let Some(e) = e
         && (a.is_none() || f_e <= f_a)
+        && !(drop != 0 && q == ChordQuality::Maj7)
     {
         return Some(adapt(e, f_e, if q == ChordQuality::Five { "power chord, 6th-string root" } else { "E-form barre" }, Some(0)));
     }
@@ -348,7 +349,9 @@ pub fn shape_difficulty(sh: &Shape) -> u8 {
 
 /// Fingers that move (or lift) when changing from one shape to the next: a change-drill cost.
 pub fn change_cost(a: &Shape, b: &Shape) -> f64 {
-    let moves = (0..6).filter(|&i| a.frets.get(i) != b.frets.get(i) || a.fingers.get(i) != b.fingers.get(i)).count() as f64;
+    let moves = (0..a.frets.len().max(b.frets.len()))
+        .filter(|&i| a.frets.get(i) != b.frets.get(i) || a.fingers.get(i) != b.fingers.get(i))
+        .count() as f64;
     let low = |s: &Shape| s.frets.iter().map(|f| f.unwrap_or(99)).min().unwrap_or(99);
     let jump = (low(a) - low(b)).abs() as f64;
     moves + if a.barre.is_some() || b.barre.is_some() { 1.0 } else { 0.0 } + (jump / 3.0).min(3.0)
@@ -358,6 +361,27 @@ pub fn change_cost(a: &Shape, b: &Shape) -> f64 {
 mod tests {
     use super::*;
     use crate::fretboard::tuning_by_id;
+
+    #[test]
+    fn a_finger_never_frets_two_different_places_in_a_shape() {
+        use ChordQuality::*;
+        for t in crate::fretboard::tunings().into_iter().filter(|t| !crate::fretboard::is_bass(t)) {
+            for root in 0..12 {
+                for q in [Maj, Min, Five, Seven, Min7, Maj7, Sus4, Sus2, Dim] {
+                    let sh = chord_shape(root, q, &t).unwrap();
+                    assert!(shape_pitches(&sh, &t).iter().flatten().any(|p| p % 12 == root), "{t:?} {q:?} {root}: {sh:?}");
+                    let mut held = [None; 4];
+                    for (&f, &k) in sh.frets.iter().zip(&sh.fingers) {
+                        if let Some(fret) = f.filter(|f| *f > 0) {
+                            let finger = k.filter(|k| (1..=4).contains(k)).expect("every fretted string needs a finger");
+                            let prev = held[finger as usize - 1].replace(fret);
+                            assert!(prev.is_none_or(|v| v == fret), "{t:?} {q:?} {root}: {sh:?}");
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn open_then_barre() {

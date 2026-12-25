@@ -56,6 +56,8 @@ struct Cand {
 fn candidates(n: &Note, t: &Tuning) -> Vec<Cand> {
     if n.locked
         && let (Some(s), Some(f)) = (n.string, n.fret)
+        && s < t.strings.len()
+        && (0..=FRETS).contains(&f)
     {
         return vec![Cand { s, f, harm: n.harm }];
     }
@@ -79,14 +81,24 @@ fn candidates(n: &Note, t: &Tuning) -> Vec<Cand> {
                 }
             }
         } else {
-            // below the lowest string: an octave error; the web engine tries one octave, we keep
-            // going so a stray very low note cannot leave a note without a place to sit
+            // Accommodate sub-octave errors below the lowest string.
             let mut up = 12;
             while out.is_empty() && up <= 48 {
                 add(&mut out, n.p + up, false);
                 up += 12;
             }
         }
+    }
+    // A fretting-hand gesture needs a stopped string. Keep the open option only
+    // if there is nowhere else to play this pitch.
+    if (n.bent().is_some()
+        || n.vib.as_ref().is_some_and(|v| v.kind == crate::types::VibKind::Finger)
+        || n.slide_in.is_some()
+        || n.slide_out.is_some()
+        || n.art == Articulation::Tap)
+        && out.iter().any(|c| c.f > 0)
+    {
+        out.retain(|c| c.f > 0);
     }
     if out.is_empty() {
         out.push(Cand { s: 0, f: 0, harm: false });
@@ -105,6 +117,7 @@ const BROKEN_LEGATO: f64 = 8.0;
 struct HandState {
     c: Cand,
     p: i32,
+    finger: u8, // 0 for open strings and taps
 }
 
 /// The fretting hand stays put for these: an open string, or a note the picking hand taps.
@@ -116,14 +129,19 @@ fn states_for(n: &Note, cands: &[Cand], bass: bool) -> Vec<HandState> {
     let mut v = Vec::new();
     for &c in cands {
         if hand_free(n, &c) {
-            for p in 1..=17 {
-                v.push(HandState { c, p });
+            for p in 1..=FRETS {
+                v.push(HandState { c, p, finger: 0 });
             }
         } else {
             // the index finger at p, the note within the hand's reach above it
             for p in (c.f - 6).max(1)..=c.f {
                 if c.f - p <= reach(p, bass).1 {
-                    v.push(HandState { c, p });
+                    v.push(HandState { c, p, finger: finger_for(c.f, p, bass) });
+                    // Three notes on a string can need 1-2-4 or 1-3-4. A bend can
+                    // also use the ring finger one fret beyond its usual place.
+                    if !bass && matches!(c.f - p, 2 | 3) {
+                        v.push(HandState { c, p, finger: (c.f - p) as u8 });
+                    }
                 }
             }
         }
@@ -133,37 +151,32 @@ fn states_for(n: &Note, cands: &[Cand], bass: bool) -> Vec<HandState> {
 
 /// Whether note `b` can keep the articulation it was heard with, played from `sa` to `sb`.
 fn legato_holds(a: &Note, sa: &HandState, b: &Note, sb: &HandState) -> bool {
-    let legato = b.t - (a.t + a.d) < 0.06;
-    if !legato || b.harm || a.harm {
+    if !hand_legato(b) && b.art != Articulation::Slide {
         return true;
     }
-    match b.art {
-        Articulation::Slide => sa.c.s == sb.c.s,
-        Articulation::Hammer | Articulation::Pull | Articulation::Legato => {
-            if a.art == Articulation::Tap {
-                // the tapping finger pulls off to the fretting hand's note
-                return sa.c.s == sb.c.s;
-            }
-            if sa.c.s != sb.c.s {
-                // a hammer-on "from nowhere" is real; a pull-off to another string is not
-                return b.art != Articulation::Pull;
-            }
-            // both notes under one hand: the first is still held when the second sounds
-            sa.p == sb.p || sa.c.f == 0 || sb.c.f == 0
-        }
-        _ => true,
+    let (x, y) = (sa.c, sb.c);
+    if b.t - a.end() >= 0.06 || b.t - a.t < TOGETHER || x.harm || y.harm || x.s != y.s || x.f == y.f {
+        return false;
     }
+    if b.art == Articulation::Slide {
+        // The same finger carries the hand through exactly the distance of the slide.
+        return sa.finger != 0 && sa.finger == sb.finger && sb.p - sa.p == y.f - x.f;
+    }
+    let up = y.f > x.f;
+    if (up && b.art == Articulation::Pull) || (!up && b.art == Articulation::Hammer) {
+        return false;
+    }
+    if a.art == Articulation::Tap {
+        return !up;
+    }
+    // The lower finger has to stay behind the upper one. A pull to an open string
+    // needs no receiving finger, and an open string can start a hammer.
+    x.f == 0 || y.f == 0 || (sa.p == sb.p && sa.finger.cmp(&sb.finger) == x.f.cmp(&y.f))
 }
 
-/// Assign strings and frets the way a player would: as few and as small hand moves as the
-/// music allows, with comfortable stretches, and never a move no hand can make.
-///
-/// Each note's possible states are (string, fret, index-finger position). A position covers
-/// several frets ([`reach`]), so notes inside it cost nothing to move between. A position shift
-/// must fit in the time between the notes ([`shift_time`]); notes played together go on
-/// different strings under one hand shape; a hammer-on or pull-off keeps both notes under the
-/// hand on one string. A legato note that cannot be placed that way anywhere is marked picked:
-/// that is how it would have to be played.
+/// Choose string, fret, hand position and finger together. A small cost for reaching
+/// away from the index settles the hand inside the search, so a later adjustment
+/// cannot break a slide or turn two fingers of a trill into the same finger.
 pub fn assign_fingering(notes: &mut [Note], t: &Tuning) {
     if notes.is_empty() {
         return;
@@ -171,88 +184,132 @@ pub fn assign_fingering(notes: &mut [Note], t: &Tuning) {
     let bass = is_bass(t);
     let comfy_top = max_fret(t);
     let top_s = t.strings.len() as f64 - 1.0;
-    let states: Vec<Vec<HandState>> = notes
+    let states: Vec<_> = notes.iter().map(|n| states_for(n, &candidates(n, t), bass)).collect();
+    // Keep the ring finger and its helpers in the same grip through the
+    // notes immediately around a bend. Allow all four fingers for wide runs.
+    let near_bend: Vec<_> = notes
         .iter()
-        .map(|n| {
-            let st = states_for(n, &candidates(n, t), bass);
-            if st.is_empty() { vec![HandState { c: Cand { s: 0, f: 0, harm: false }, p: 1 }] } else { st }
+        .enumerate()
+        .map(|(i, n)| {
+            !bass
+                && notes[i.saturating_sub(4)..(i + 5).min(notes.len())]
+                    .iter()
+                    .any(|b| b.bent().is_some() && b.t - n.end() < 0.75 && n.t - b.end() < 0.75)
         })
         .collect();
-    let unary = |n: &Note, s: &HandState| -> f64 {
-        let c = &s.c;
-        // lower positions win ties; taps live on the top strings in practice
-        let mut u = 0.012 * (c.f - 4).max(0) as f64;
+    let unary = |i: usize, s: &HandState| -> f64 {
+        let n = &notes[i];
+        let c = s.c;
+        let mut u = 0.012 * (c.f - 4).max(0) as f64 + 0.04 * (c.f - 19).max(0) as f64 + 1.5 * (c.f - comfy_top).max(0) as f64;
         if n.art == Articulation::Tap {
             u += 0.15 * (top_s - c.s as f64);
         }
         if c.f == 0 {
-            u += if n.vib.is_some() || n.bent().is_some() || n.trem.is_some_and(|v| v != 0.0 && !v.is_nan()) { 0.8 } else { 0.15 };
-        }
-        if n.bent().is_some() && c.s <= 1 && t.strings.len() >= 6 {
-            u += 0.6;
-        }
-        if c.f > 19 {
-            u += 0.04 * (c.f - 19) as f64;
-        }
-        if c.f > comfy_top {
-            // most instruments stop here: only where nothing lower can play the note
-            u += 1.5 * (c.f - comfy_top) as f64;
+            u += if near_bend[i] { 0.30 } else { 0.15 };
         }
         if c.harm {
             u += 0.3;
         }
-        if !hand_free(n, c) {
-            let (comfortable, _) = reach(s.p, bass);
-            let stretch = c.f - s.p - comfortable;
-            if stretch > 0 {
-                u += 0.35 * stretch as f64;
+        if s.finger != 0 {
+            if near_bend[i] && s.finger == 4 && !n.locked {
+                u += 0.22;
+            }
+            let offset = c.f - s.p;
+            let normal = reach(s.p, bass).0.min(3);
+            u += 0.012 * offset as f64 + 0.24 * (offset - normal).max(0).pow(2) as f64;
+            if s.finger != finger_for(c.f, s.p, bass) {
+                u += 0.09;
+            }
+            if n.bent().is_some() && !bass {
+                // Leave room for a supporting finger behind a bend.
+                u += match s.finger {
+                    3 => 0.0,
+                    2 => 0.32,
+                    4 => 0.48,
+                    _ => 0.85,
+                };
+                // Most guitar sets have three plain treble strings. A wide bend
+                // on a wound string takes more force, even with two helpers.
+                if c.s + 3 < t.strings.len() {
+                    u += 0.6;
+                }
+                if c.f < 4 {
+                    u += 0.35;
+                }
             }
         }
         u
     };
     let pair = |a: &Note, sa: &HandState, b: &Note, sb: &HandState| -> f64 {
         let ioi = b.t - a.t;
+        let rest = b.t - a.end();
         let shift = (sb.p - sa.p).abs();
-        let ds = (sb.c.s as i64 - sa.c.s as i64).abs() as f64;
-        let strings = 0.08 * ds + if ds > 1.0 { 0.12 * (ds - 1.0) } else { 0.0 };
+        let ds = sa.c.s.abs_diff(sb.c.s) as f64;
+        let strings = 0.08 * ds + 0.12 * (ds - 1.0).max(0.0);
         if ioi < TOGETHER {
-            // played together: different strings, one hand shape
-            if sa.c.s == sb.c.s || shift != 0 {
+            if ds == 0.0 || shift != 0 || (sa.finger != 0 && sa.finger == sb.finger && sa.c.f != sb.c.f) {
                 return IMPOSSIBLE;
             }
             return strings;
         }
-        let mut cost = 0.0;
-        if !legato_holds(a, sa, b, sb) {
-            cost += BROKEN_LEGATO;
-        }
+        let connected = legato_holds(a, sa, b, sb);
+        let slide = connected && b.art == Articulation::Slide;
+        let mut cost = if connected { 0.0 } else { BROKEN_LEGATO };
         if b.art == Articulation::Tap || a.art == Articulation::Tap {
-            cost += if sa.c.s != sb.c.s { 0.5 } else { 0.0 };
+            if ds > 0.0 {
+                cost += 0.5;
+            }
         } else {
             cost += strings;
         }
+        if sa.finger != 0 && sb.finger != 0 && rest < 0.15 && !slide {
+            if sa.c == sb.c {
+                // Re-pick in place, with the same finger.
+                if sa.finger != sb.finger {
+                    cost += 0.65;
+                }
+            } else if sa.finger == sb.finger {
+                // Rolling to a neighbouring string is easier than dragging a finger
+                // to another fret, especially during a fast run.
+                // The ring finger may still be pushing a neighbouring string
+                // after a bend. Keep the little finger available for that crossing.
+                cost += if sa.c.f == sb.c.f && a.bent().is_none() { 0.05 * ds } else { 0.45 };
+            } else if shift == 0 && sa.c.f != sb.c.f {
+                let span = sa.c.f.abs_diff(sb.c.f);
+                let fingers = sa.finger.abs_diff(sb.finger) as u32;
+                // Avoid stretching the ring and little fingers apart.
+                if span > fingers && sa.finger.min(sb.finger) >= 3 {
+                    cost += 0.35;
+                }
+                if sa.finger.cmp(&sb.finger) != sa.c.f.cmp(&sb.c.f) {
+                    cost += 0.8;
+                }
+            }
+        }
         if shift > 0 {
-            let slide = b.art == Articulation::Slide && sa.c.s == sb.c.s;
-            if !slide && ioi < shift_time(shift) {
+            let travel = shift_time(shift);
+            // Crossing a reach boundary up the neck must still be possible from
+            // the wider fret spacing at the low end of the move.
+            let need = if sa.finger != 0 && sb.finger != 0 { (sa.c.f - sb.c.f).abs() - reach(sa.c.f.min(sb.c.f), bass).1 } else { 0 };
+            if !slide && ioi < shift_time(shift.max(need)) {
                 return cost + IMPOSSIBLE;
             }
-            let rest = b.t - (a.t + a.d);
             let mut mv = 0.25 + 0.1 * shift as f64;
             if slide {
-                mv *= 0.3; // a slide is a move by definition
-            }
-            if ioi < 0.12 {
-                mv *= 1.5;
-            }
-            if rest > 0.25 {
-                mv *= 0.15; // the hand can travel during a rest
+                mv *= 0.3;
+            } else if rest > 0.25 {
+                mv *= 0.15;
+            } else if sa.finger != 0 {
+                // Moving during a ringing note means having to cut it short. A rest,
+                // open string or tap gives the hand real time to move.
+                mv += 0.65 * ((travel - rest.max(0.0)) / ioi).clamp(0.0, 1.0);
             }
             cost += mv;
         }
         cost
     };
     // Viterbi over hand states
-    let mut dist: Vec<f64> = states[0].iter().map(|s| unary(&notes[0], s)).collect();
+    let mut dist: Vec<f64> = states[0].iter().map(|s| unary(0, s)).collect();
     let mut back: Vec<Vec<usize>> = vec![vec![0; states[0].len()]];
     for i in 1..notes.len() {
         let mut nd = Vec::with_capacity(states[i].len());
@@ -266,7 +323,7 @@ pub fn assign_fingering(notes: &mut [Note], t: &Tuning) {
                     arg = j;
                 }
             }
-            nd.push(best + unary(&notes[i], sb));
+            nd.push(best + unary(i, sb));
             bk.push(arg);
         }
         dist = nd;
@@ -281,48 +338,18 @@ pub fn assign_fingering(notes: &mut [Note], t: &Tuning) {
     }
     for i in 0..notes.len() {
         let s = states[i][path[i]];
-        if i > 0 && !legato_holds(&notes[i - 1], &states[i - 1][path[i - 1]], &notes[i], &s) {
-            // no hand plays it legato from there: it has to be picked
-            notes[i].art = Articulation::Pick;
+        if !notes[i].locked && (hand_legato(&notes[i]) || notes[i].art == Articulation::Slide) {
+            if i == 0 || !legato_holds(&notes[i - 1], &states[i - 1][path[i - 1]], &notes[i], &s) {
+                notes[i].art = Articulation::Pick;
+            } else if notes[i].art == Articulation::Legato {
+                notes[i].art = if s.c.f > states[i - 1][path[i - 1]].c.f { Articulation::Hammer } else { Articulation::Pull };
+            }
         }
         notes[i].string = Some(s.c.s);
         notes[i].fret = Some(s.c.f);
         notes[i].harm = s.c.harm;
-        notes[i].hand = (!hand_free(&notes[i], &s.c)).then_some(s.p);
-    }
-    settle_hand(notes);
-}
-
-/// The solver only needs the hand within reach, so it may sit lower than a player's would. Where
-/// the hand stays put, bring the index finger up to the lowest fret it has to cover there, unless
-/// that would make the hand travel further, or too far for the time there is.
-fn settle_hand(notes: &mut [Note]) {
-    let held: Vec<usize> = (0..notes.len()).filter(|&i| notes[i].hand.is_some()).collect();
-    let mut k = 0;
-    // the note before this stay, and where the hand was for it
-    let mut before: Option<(f64, i32)> = None;
-    while k < held.len() {
-        let p = notes[held[k]].hand.unwrap_or(1);
-        let mut end = k + 1;
-        while end < held.len() && notes[held[end]].hand == Some(p) {
-            end += 1;
-        }
-        let stay = &held[k..end];
-        let lowest = stay.iter().filter_map(|&i| notes[i].fret).min().unwrap_or(p);
-        let (first, last) = (notes[stay[0]].t, notes[stay[stay.len() - 1]].t);
-        let after = held.get(end).map(|&i| (notes[i].t, notes[i].hand.unwrap_or(p)));
-        let fits = |q: i32| {
-            let far = |q: i32| before.map_or(0, |(_, b)| (q - b).abs()) + after.map_or(0, |(_, a)| (q - a).abs());
-            // no move may get longer than its time allows, unless the solver already let it
-            let ok = |gap: f64, from: i32| (q - from).abs() <= (p - from).abs() || gap >= shift_time((q - from).abs());
-            far(q) <= far(p) && before.is_none_or(|(t, b)| ok(first - t, b)) && after.is_none_or(|(t, a)| ok(t - last, a))
-        };
-        let q = (p..=lowest).rev().find(|&q| fits(q)).unwrap_or(p);
-        for &i in stay {
-            notes[i].hand = Some(q);
-        }
-        before = Some((last, q));
-        k = end;
+        notes[i].hand = (s.finger != 0).then_some(s.p);
+        notes[i].finger = (s.finger != 0).then_some(s.finger);
     }
 }
 
@@ -437,6 +464,15 @@ pub fn fingering_problems(notes: &[Note], t: &Tuning) -> Vec<String> {
     let mut last_fretted: Option<usize> = None;
     for (i, b) in notes.iter().enumerate() {
         let (Some(sb), Some(fb)) = (b.string, b.fret) else { continue };
+        if sb >= t.strings.len() || fb < 0 {
+            out.push(format!("note {i} at {:.2} s: outside the fretboard", b.t));
+            continue;
+        }
+        if let Some(pos) = b.hand
+            && (pos < 1 || pos > fb || fb - pos > reach(pos, bass).1 || !matches!(b.finger, Some(1..=4)))
+        {
+            out.push(format!("note {i} at {:.2} s: invalid finger or reach from position {pos}", b.t));
+        }
         if fb > FRETS && !b.harm {
             out.push(format!("note {i} at {:.2} s: fret {fb} is past the {FRETS}th", b.t));
         }
@@ -453,18 +489,25 @@ pub fn fingering_problems(notes: &[Note], t: &Tuning) -> Vec<String> {
                 } else if fa > 0 && fb > 0 && (fa - fb).abs() > hard {
                     out.push(format!("notes {} and {i} at {:.2} s: frets {fa} and {fb} at once, beyond one hand", i - 1, b.t));
                 }
-            } else if hand_legato(b) && legato && !b.harm && !a.harm && a.art != Articulation::Tap {
-                // (after a tap, the tapping hand pulls off: the fretting hand's reach does not apply)
-                if sa != sb && fb > 0 {
-                    // a hammer-on "from nowhere" is a real technique; a pull-off to another string is not
-                    if b.art == Articulation::Pull {
-                        out.push(format!("note {i} at {:.2} s: pull-off to another string", b.t));
+            } else if hand_legato(b) || b.art == Articulation::Slide {
+                if !legato || sa != sb || fa == fb {
+                    out.push(format!("note {i} at {:.2} s: {:?} needs a connected change of fret on one string", b.t, b.art));
+                } else if b.art == Articulation::Slide {
+                    if fa == 0 || fb == 0 || a.finger != b.finger || a.hand.zip(b.hand).is_some_and(|(x, y)| y - x != fb - fa) {
+                        out.push(format!("note {i} at {:.2} s: slide loses contact or changes finger", b.t));
                     }
-                } else if fa > 0 && fb > 0 && (fa - fb).abs() > hard {
-                    out.push(format!("note {i} at {:.2} s: {:?} from fret {fa} to {fb}, beyond the hand's reach", b.t, b.art));
+                } else if (b.art == Articulation::Hammer && fb < fa) || (b.art == Articulation::Pull && fb > fa) {
+                    out.push(format!("note {i} at {:.2} s: wrong direction for {:?}", b.t, b.art));
+                } else if a.art != Articulation::Tap
+                    && fa > 0
+                    && fb > 0
+                    && ((fa - fb).abs() > hard || a.hand != b.hand || a.finger.zip(b.finger).is_some_and(|(x, y)| x.cmp(&y) != fa.cmp(&fb)))
+                {
+                    out.push(format!(
+                        "note {i} at {:.2} s: {:?} from fret {fa} to {fb} needs two fingers in order within reach",
+                        b.t, b.art
+                    ));
                 }
-            } else if b.art == Articulation::Slide && legato && sa != sb {
-                out.push(format!("note {i} at {:.2} s: slide onto another string", b.t));
             }
         }
         if fb > 0 && !b.harm && b.art != Articulation::Tap {
@@ -472,7 +515,8 @@ pub fn fingering_problems(notes: &[Note], t: &Tuning) -> Vec<String> {
                 let a = &notes[k];
                 let (fa, fbb) = (a.fret.unwrap_or(0), fb);
                 let (_, hard) = reach(fa.min(fbb), bass);
-                let need = (fa - fbb).abs() - hard;
+                let shift = a.hand.zip(b.hand).map_or(0, |(x, y)| (x - y).abs());
+                let need = shift.max((fa - fbb).abs() - hard);
                 let slide = b.art == Articulation::Slide && k + 1 == i;
                 if need > 0 && !slide && b.t - a.t < shift_time(need) - 1e-9 {
                     out.push(format!(

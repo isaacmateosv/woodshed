@@ -1,6 +1,5 @@
 //! Hybrid Transformer Demucs (Défossez et al., Meta AI; MIT licence): the default separator.
-//! One pass gives four stems (drums, bass, other, vocals) and holds up in dense mixes where
-//! the MDX-Net models smear guitars and keys into everything else.
+//! The six-source model estimates drums, bass, other, vocals, guitar and piano in one pass.
 //!
 //! The network core (both U-Nets and the cross-domain transformer) runs as an ONNX graph in
 //! onnxruntime; the signal path around it is here, ported from `demucs.htdemucs` and

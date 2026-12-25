@@ -340,7 +340,6 @@ export function segment(input: ContourInput, opt: SegmentOptions = defaultSegmen
 
     for (let k = 1; k < pls.length; k++) {
       const A = pls[k - 1], B = pls[k];
-      const glideFrames = B.a - A.b;
       const fromBase = B.level - base;
       const step = B.level - A.level;
       if (B.vib) vibs.push([B.a, B.b]);
@@ -372,8 +371,8 @@ export function segment(input: ContourInput, opt: SegmentOptions = defaultSegmen
         base = cur.p; bent = 0;
         continue;
       }
-      // a slide to a new note
-      const split = A.b + (glideFrames >> 1);
+      // Keep the whole measured glide on the destination note.
+      const split = Math.max(A.b, Math.min(B.a, g0 - Math.ceil((g1 - g0 + 1) / 3)));
       close(split);
       cur = make(split, B.b, B.base, 'slide');
       curStart = split;
@@ -441,7 +440,10 @@ export function segment(input: ContourInput, opt: SegmentOptions = defaultSegmen
   // ---- octave slips: a short note an octave away from both neighbours that agree
   for (let i = 1; i < merged.length - 1; i++) {
     const a = merged[i - 1], n = merged[i], b = merged[i + 1];
-    if (n.d > 0.2 || Math.abs(a.p - b.p) > 2) continue;
+    const ev = evidence.get(n.id);
+    if (n.d > 0.2 || Math.abs(a.p - b.p) > 2 || n.conf >= 0.6 ||
+        n.t - (a.t + a.d) > 0.035 || b.t - (n.t + n.d) > 0.035 ||
+        (ev && ev.os >= 6 && ev.rise >= opt.pickDb)) continue;
     for (const o of [12, -12]) {
       if (Math.abs(n.p - o - a.p) <= 2 && Math.abs(n.p - o - b.p) <= 2) { n.p -= o; n.conf *= 0.7; break; }
     }
@@ -545,10 +547,7 @@ export function refineArticulation(notes: Note[], evidence?: Map<string, { os: n
     const picked = inRun ? e.os > 30 && e.rise > 9 : !(e.os < 3 && e.rise < 3);
     n.art = picked || n.p === p.p ? 'pick' : n.p > p.p ? 'hammer' : 'pull';
   }
-  // taps: in a fast run, a short peak note that falls at least 5 semitones straight onto the next
-  // note (the tapping finger pulls off to the fretting hand), or within 3 notes when the run loops
-  // a cell, as tapping licks do. Then any other peak of that run on the same pitch is the tapping
-  // finger coming back to the same fret.
+  // A single wide interval could just be a picked string skip.
   const taps = new Set<number>();
   const isPeak = (i: number) => {
     const n = notes[i], prev = notes[i - 1], next = notes[i + 1];
@@ -574,20 +573,18 @@ export function refineArticulation(notes: Note[], evidence?: Map<string, { os: n
     for (let j = i + 1; j < Math.min(notes.length, i + 4) && runId[j] === runId[i]; j++) lowest = Math.min(lowest, notes[j].p);
     return notes[i].p - lowest;
   };
-  const tapPitch = new Map<number, Set<number>>();
+  const peaks = new Map<string, number>();
+  const key = (i: number) => `${runId[i]}:${notes[i].p}`;
   for (let i = 1; i < notes.length - 1; i++) {
-    if (isPeak(i) && (notes[i].p - notes[i + 1].p >= 5 || (dropWithin3(i) >= 5 && cycles(runId[i])))) {
-      taps.add(i);
-      if (!tapPitch.has(runId[i])) tapPitch.set(runId[i], new Set());
-      tapPitch.get(runId[i])!.add(notes[i].p);
-    }
+    if (isPeak(i) && dropWithin3(i) >= 5) peaks.set(key(i), (peaks.get(key(i)) ?? 0) + 1);
   }
-  for (let i = 1; i < notes.length - 1; i++) if (isPeak(i) && tapPitch.get(runId[i])?.has(notes[i].p)) taps.add(i);
-  // a run with taps is played entirely legato
-  const tapRuns = new Set<number>();
-  for (const i of taps) { notes[i].art = 'tap'; tapRuns.add(runId[i]); }
+  for (let i = 1; i < notes.length - 1; i++) {
+    const count = peaks.get(key(i));
+    if (isPeak(i) && count && (count >= 2 || cycles(runId[i]))) taps.add(i);
+  }
   for (let i = 1; i < notes.length; i++) {
-    if (taps.has(i) || !tapRuns.has(runId[i]) || runId[i - 1] !== runId[i]) continue;
+    if (taps.has(i)) { notes[i].art = 'tap'; continue; }
+    if (runId[i] < 0 || ![i - 1, i - 2].some(j => taps.has(j) && runId[j] === runId[i])) continue;
     const n = notes[i], p = notes[i - 1];
     if (n.art !== 'slide') n.art = n.p > p.p ? 'hammer' : n.p < p.p ? 'pull' : n.art;
   }

@@ -17,7 +17,7 @@ use woodshed_core::score::{Score, TakeSetup, score_take, transcribe_take};
 use woodshed_core::strumsynth::{StrumDir, StrumEvent, StrumRenderOptions, render_strums};
 use woodshed_core::synth::{RenderOptions, render_notes};
 use woodshed_core::theory::Quality;
-use woodshed_core::transcribe::{ANALYSIS_SR, TranscribeInput, transcribe_with};
+use woodshed_core::transcribe::{ANALYSIS_SR, TranscribeInput, transcribe_checked};
 use woodshed_core::types::{ChannelMode, Instrument, Overrides, Part, Settings, Transcription};
 use woodshed_stems::{BEATS, BeatThis, Credit, HTDEMUCS, ModelStore, Pinned, RuntimeSpec, credits, runtime_for_host};
 
@@ -59,11 +59,18 @@ impl Track {
 }
 
 pub enum Study {
-    Line { tr: Transcription, lesson: Box<Lesson> },
+    Line { tr: Transcription, lesson: Box<Lesson>, plan: Vec<crate::hand::Press> },
     Chords { tr: Transcription, lesson: Box<ChordLesson> },
 }
 
 impl Study {
+    /// Compute the presses once per lesson, including each harmony and stereo voice.
+    pub fn line(mut tr: Transcription, overrides: &Overrides) -> Self {
+        let lesson = Box::new(build_lesson(&mut tr, overrides));
+        let plan = crate::hand::plan(&tr.notes, woodshed_core::fretboard::is_bass(&lesson.tuning));
+        Self::Line { tr, lesson, plan }
+    }
+
     pub fn tr(&self) -> &Transcription {
         match self {
             Study::Line { tr, .. } | Study::Chords { tr, .. } => tr,
@@ -80,12 +87,11 @@ impl Study {
 
 pub enum Msg {
     Loaded(Result<Track>),
-    Progress(Part, String, f64),
-    Analysed(Part, Result<Study>),
-    /// the solo's two sides, when two guitars panned apart play different parts: (label, line);
-    /// `true` when heard from the separated guitar stem
-    Sides(Vec<(String, Transcription)>, bool),
-    Guide(Part, Arc<[f32]>),
+    Progress(u64, Part, String, f64),
+    Analysed(u64, Part, Result<Study>),
+    /// Two panned guitars from the current analysis.
+    Sides(u64, Vec<(String, Transcription)>),
+    Guide(u64, Part, Arc<[f32]>),
     /// the beat model is installed but could not listen
     BeatTrouble(String),
     Install(String, u64, u64),
@@ -144,13 +150,12 @@ pub fn example_track(part: Part) -> Track {
     }
 }
 
-pub fn study_of(mut tr: Transcription) -> Study {
+pub fn study_of(tr: Transcription) -> Study {
     if tr.settings.part() == Part::Rhythm {
         let lesson = Box::new(build_chord_lesson(&tr, &Overrides::default()));
         Study::Chords { tr, lesson }
     } else {
-        let lesson = Box::new(build_lesson(&mut tr, &Overrides::default()));
-        Study::Line { tr, lesson }
+        Study::line(tr, &Overrides::default())
     }
 }
 
@@ -192,15 +197,15 @@ pub fn beat_ready() -> bool {
     model_store().is_ok_and(|s| s.has(&BEATS) && runtime_for_host().is_some_and(|rt| s.has_runtime(rt)))
 }
 
-/// Analyses one part. `stem` is the separated stem to listen to, when there is one: it gives a
-/// much cleaner transcription than the full mix.
-pub fn analyse(track: &Track, part: Part, stem: Option<[Arc<[f32]>; 2]>, tx: Tx, wake: Wake) {
+/// Analyse one part in the tuning selected for this recording.
+pub fn analyse(epoch: u64, track: &Track, part: Part, tuning: String, stem: Option<[Arc<[f32]>; 2]>, tx: Tx, wake: Wake) {
     if let Some(p) = track.example {
-        let _ = tx.send(Msg::Analysed(part, Ok(study_of(example_transcription(p)))));
+        let _ = tx.send(Msg::Analysed(epoch, part, Ok(study_of(example_transcription(p)))));
         wake();
         return;
     }
     let from_stem = stem.is_some();
+    let original = (from_stem && part == Part::Lead).then(|| track.mono.clone());
     let audio = match stem {
         Some(ch) => Audio { sr: SR, channels: vec![ch[0].to_vec(), ch[1].to_vec()], truncated: false },
         None => track.audio(),
@@ -208,33 +213,35 @@ pub fn analyse(track: &Track, part: Part, stem: Option<[Arc<[f32]>; 2]>, tx: Tx,
     let title = track.title.clone();
     let mut beat = beat_ready().then(|| SongBeat { song: track.mono.clone(), heard: track.beat.clone(), tx: tx.clone() });
     spawn("analyse", move || {
-        let mut hear = |input: &TranscribeInput, progress: &mut dyn FnMut(&str, f64)| {
+        let mut hear = |input: &TranscribeInput, mix: Option<&[f32]>, progress: &mut dyn FnMut(&str, f64)| {
             let mut engines = Engines::default();
             if let Some(b) = beat.as_mut() {
                 engines.beats = Some(b);
             }
-            transcribe_with(input, &mut engines, progress).0
+            transcribe_checked(input, mix, &mut engines, progress).0
         };
-        let settings = Settings { stem: from_stem, ..Settings::for_part(part) };
+        let settings = Settings { tuning: tuning.clone(), stem: from_stem, ..Settings::for_part(part) };
         let x = analysis_samples(&audio, ChannelMode::Mix, 0.0, 0.0, ANALYSIS_SR);
         let input = TranscribeInput { samples: &x, settings, title: title.clone(), id: format!("{title}-{part:?}"), created: 0.0 };
         let mut last = std::time::Instant::now();
-        let tr = hear(&input, &mut |stage, f| {
+        let mix = original.as_deref().map(|m| woodshed_core::dsp::resample(m, SR as f64, ANALYSIS_SR));
+        let tr = hear(&input, mix.as_deref(), &mut |stage, f| {
             if last.elapsed().as_millis() > 120 {
                 last = std::time::Instant::now();
-                let _ = tx.send(Msg::Progress(part, stage.to_string(), f));
+                let _ = tx.send(Msg::Progress(epoch, part, stage.to_string(), f));
                 wake();
             }
         });
-        let _ = tx.send(Msg::Analysed(part, Ok(study_of(tr))));
+        let used_mix = from_stem && !tr.settings.stem;
+        let _ = tx.send(Msg::Analysed(epoch, part, Ok(study_of(tr))));
         wake();
         // two guitars panned apart (one strumming, one playing a riff): each side on its own
-        if part == Part::Lead && audio.channels.len() == 2 {
+        if !used_mix && part == Part::Lead && audio.channels.len() == 2 {
             let side = |mode: ChannelMode| analysis_samples(&audio, mode, 0.0, 0.0, ANALYSIS_SR);
             let (l, r) = (side(ChannelMode::Left), side(ChannelMode::Right));
             if woodshed_core::stereo::side_share(&l, &r, ANALYSIS_SR) > woodshed_core::stereo::PANNED {
                 let mut side = |x: &[f32], mode: ChannelMode, name: &str| {
-                    let settings = Settings { stem: from_stem, channel: mode, ..Settings::for_part(part) };
+                    let settings = Settings { tuning: tuning.clone(), stem: from_stem, channel: mode, ..Settings::for_part(part) };
                     let input = TranscribeInput {
                         samples: x,
                         settings,
@@ -242,11 +249,11 @@ pub fn analyse(track: &Track, part: Part, stem: Option<[Arc<[f32]>; 2]>, tx: Tx,
                         id: format!("{title}-{part:?}-{name}"),
                         created: 0.0,
                     };
-                    hear(&input, &mut |_, _| {})
+                    hear(&input, None, &mut |_, _| {})
                 };
                 let (tl, trr) = (side(&l, ChannelMode::Left, "left"), side(&r, ChannelMode::Right, "right"));
                 if woodshed_core::stereo::different_parts(&tl.notes, &trr.notes) {
-                    let _ = tx.send(Msg::Sides(vec![("Left guitar".into(), tl), ("Right guitar".into(), trr)], from_stem));
+                    let _ = tx.send(Msg::Sides(epoch, vec![("Left guitar".into(), tl), ("Right guitar".into(), trr)]));
                     wake();
                 }
             }
@@ -271,7 +278,7 @@ fn strum_events(tr: &Transcription) -> Vec<StrumEvent> {
 }
 
 /// The synth's take on the part, as long as the track, for the guide fader.
-pub fn render_guide(part: Part, tr: &Transcription, secs: f64, tx: Tx, wake: Wake) {
+pub fn render_guide(epoch: u64, part: Part, tr: &Transcription, secs: f64, tx: Tx, wake: Wake) {
     let tr = tr.clone();
     spawn("guide", move || {
         let sr = SR as f64;
@@ -292,7 +299,7 @@ pub fn render_guide(part: Part, tr: &Transcription, secs: f64, tx: Tx, wake: Wak
             render_notes(&tr.notes, &o)
         };
         x.resize((secs * sr).round() as usize, 0.0);
-        let _ = tx.send(Msg::Guide(part, x.into()));
+        let _ = tx.send(Msg::Guide(epoch, part, x.into()));
         wake();
     });
 }
@@ -473,4 +480,55 @@ pub fn score(song: Transcription, take: Vec<f32>, rate: u32, setup: TakeSetup, t
         let _ = tx.send(Msg::Scored(r));
         wake();
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{hand, motion};
+    use woodshed_core::{fretboard::fingering_problems, transcribe::transcribe, types::Articulation};
+
+    #[test]
+    fn the_recording_the_tab_and_the_moving_fingers_agree() {
+        // Exercise the decoder and the normal desktop resampling path, bypassing
+        // the built-in example shortcut that already knows the written fingering.
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/example-lead.wav");
+        let source = decode_file(&path, Limits::default()).unwrap();
+        let ch = stereo_44k(&source);
+        let audio = Audio { sr: SR, channels: ch.iter().map(|c| c.to_vec()).collect(), truncated: false };
+        let samples = analysis_samples(&audio, ChannelMode::Mix, 0.0, 0.0, ANALYSIS_SR);
+        let input = TranscribeInput {
+            samples: &samples,
+            settings: Settings::for_part(Part::Lead),
+            title: "lead".into(),
+            id: "audit".into(),
+            created: 0.0,
+        };
+        let reference = example_transcription(Part::Lead);
+        let Study::Line { tr, lesson, plan } = study_of(transcribe(&input, &mut |_, _| {})) else { unreachable!() };
+        assert_eq!(tr.notes.len(), reference.notes.len(), "extra attacks or dropped notes");
+        let mut matches = 0;
+        for (n, expected) in tr.notes.iter().zip(&reference.notes) {
+            assert_eq!(n.p, expected.p);
+            assert!((n.t - expected.t).abs() < 0.025, "late or early at {}", expected.t);
+            matches += usize::from(n.fret == expected.fret && n.string == expected.string);
+            if expected.art == Articulation::Tap {
+                assert_eq!((n.art, n.finger, n.hand), (Articulation::Tap, None, None));
+            }
+        }
+        assert!(matches >= 39, "{matches} placements agree with the written part");
+        assert!(fingering_problems(&tr.notes, &lesson.tuning).is_empty());
+        for p in &plan {
+            let n = &tr.notes[p.note];
+            assert_eq!((Some(p.hand), Some(p.finger)), (n.hand, n.finger));
+            for phase in [0.0, 0.25, 0.5] {
+                let t = n.t + phase * n.d;
+                let h = hand::at(&tr.notes, &plan, lesson.tuning.strings.len(), t).unwrap();
+                let tip = h.fingers[p.finger as usize - 1];
+                let string = motion::for_notes(&tr.notes, t).into_iter().find(|m| Some(m.s) == n.string).unwrap();
+                assert!(tip.sounds && tip.press == 1.0 && tip.string == n.string, "at {t:.3}: {tip:?}");
+                assert!((tip.fret - string.fret).abs() < 0.001, "at {t:.3}: {tip:?} vs {string:?}");
+            }
+        }
+    }
 }

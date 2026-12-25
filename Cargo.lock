@@ -5409,7 +5409,7 @@ dependencies = [
 
 [[package]]
 name = "woodshed-app"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "anyhow",
  "cpal",
@@ -5426,7 +5426,7 @@ dependencies = [
 
 [[package]]
 name = "woodshed-audio"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "hound",
  "symphonia",
@@ -5436,7 +5436,7 @@ dependencies = [
 
 [[package]]
 name = "woodshed-cli"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "anyhow",
  "clap",
@@ -5449,7 +5449,7 @@ dependencies = [
 
 [[package]]
 name = "woodshed-core"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "hound",
  "realfft",
@@ -5459,7 +5459,7 @@ dependencies = [
 
 [[package]]
 name = "woodshed-stems"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "flate2",
  "hound",

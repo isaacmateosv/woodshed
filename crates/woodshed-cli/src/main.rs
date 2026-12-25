@@ -19,7 +19,7 @@ use woodshed_core::score::{Score, TakeSetup, Verdict, score_take, transcribe_tak
 use woodshed_core::strumsynth::{StrumRenderOptions, render_strums};
 use woodshed_core::synth::{RenderOptions, render_notes};
 use woodshed_core::theory::tonic_name;
-use woodshed_core::transcribe::{ANALYSIS_SR, TranscribeInput, transcribe_with};
+use woodshed_core::transcribe::{ANALYSIS_SR, TranscribeInput, transcribe_checked};
 use woodshed_core::types::{Articulation, ChannelMode, Instrument, Note, Overrides, Part, Settings, Transcription};
 use woodshed_stems::{Asset, BEATS, BeatThis, Credit, HTDEMUCS, MODEL_SR, ModelStore, Separator, Stem, credits, runtime_for_host};
 
@@ -110,7 +110,7 @@ impl StemArg {
 enum EngineArg {
     /// HTDemucs where this platform has onnxruntime, MDX-Net otherwise
     Auto,
-    /// Hybrid Transformer Demucs: four stems, strongest in dense mixes (174 MB + the onnxruntime library)
+    /// Hybrid Transformer Demucs, six stems including guitar and piano (115 MB + onnxruntime)
     Htdemucs,
     /// MDX-Net: one stem per model (30 MB each), pure Rust, runs everywhere
     Mdx,
@@ -233,7 +233,7 @@ enum Cmd {
         #[arg(long)]
         json: bool,
     },
-    /// Score the analysis against recordings whose notes or beats are known (NAME.wav with NAME.jams or NAME.truth.json beside it)
+    /// Compare notes, beats or observed hand positions (NAME.wav with NAME.jams, NAME.truth.json or NAME.frames.json)
     Bench {
         dir: PathBuf,
         #[arg(long, value_enum, default_value = "lead")]
@@ -290,7 +290,18 @@ fn run(cli: Cli) -> Result<()> {
             eprintln!("Decoding {}…", audio.display());
             let mut a = decode_file(&audio, Limits::default())?;
             // the beat is heard in the whole song, drums and all, not in a stem
-            let song = beat_model()?.map(|m| (m, analysis_samples(&a, ChannelMode::Mix, start, end, ANALYSIS_SR)));
+            // Model initialisation can fail before the core gets an opportunity to
+            // fall back (for instance when Core ML cannot create its cache).
+            let song = match beat_model() {
+                Ok(model) => model.map(|m| (m, analysis_samples(&a, ChannelMode::Mix, start, end, ANALYSIS_SR))),
+                Err(e) => {
+                    eprintln!("note: using built-in beat tracking because the optional beat model could not load ({e:#})");
+                    None
+                }
+            };
+            // Explicit engine selection always analyses that stem, even for a weak result.
+            let mix = (separate && part == Part::Lead && engine == EngineArg::Auto)
+                .then(|| analysis_samples(&a, settings.channel, start, end, ANALYSIS_SR));
             if separate {
                 let stem = if part == Part::Bass { StemArg::Bass } else { StemArg::Guitar };
                 let [l, r] = run_separation(&a, stem, engine, false)?;
@@ -317,7 +328,7 @@ fn run(cli: Cli) -> Result<()> {
             if let Some(b) = beat.as_mut() {
                 engines.beats = Some(b);
             }
-            let (mut tr, report) = transcribe_with(&input, &mut engines, &mut |stage, _| {
+            let (mut tr, report) = transcribe_checked(&input, mix.as_deref(), &mut engines, &mut |stage, _| {
                 if stage != last {
                     eprintln!("  {stage}");
                     last = stage.to_string();
@@ -365,7 +376,7 @@ fn run(cli: Cli) -> Result<()> {
                         Some(rt) => {
                             let ok = store.has(&HTDEMUCS) && store.has_runtime(rt);
                             out!(
-                                "  htdemucs  {:<22} {:>5.1} MB  {}  (default: drums, bass, other, vocals)",
+                                "  htdemucs  {:<22} {:>5.1} MB  {}  (default: drums, bass, guitar, piano, vocals, other)",
                                 HTDEMUCS.file,
                                 (HTDEMUCS.bytes + rt.lib.bytes) as f64 / 1e6,
                                 state(ok)
@@ -805,6 +816,7 @@ fn print_line_lesson(tr: &Transcription, l: &Lesson) {
             out!("✎ {}: {}", m.label, m.text);
         }
     }
+    out!("Fretting fingers (F)    1 index · 2 middle · 3 ring · 4 little · 0 open · T tap");
     for p in &l.phrases {
         heading(&format!("Phrase {}: {} “{}” · {:.1}–{:.1} s", p.index + 1, p.name, p.nickname, p.t0, p.t1));
         out!("{} · difficulty {}/5 · up to {:.1} notes per second", p.scale.name, p.difficulty, p.speed);
@@ -829,6 +841,7 @@ fn print_tab(tr: &Transcription, idx: &[usize]) {
     let labels = string_labels(&tuning);
     let ns = tuning.strings.len();
     let mut rows: Vec<String> = (0..ns).map(|_| String::new()).collect();
+    let mut fingers = String::new();
     for &i in idx {
         let n = &tr.notes[i];
         let (Some(st), Some(fr)) = (n.string, n.fret) else { continue };
@@ -846,6 +859,8 @@ fn print_tab(tr: &Transcription, idx: &[usize]) {
             cell.push('~');
         }
         let w = cell.chars().count() + 1;
+        let label = if n.art == Articulation::Tap { 'T' } else { char::from(b'0' + n.finger.unwrap_or(0)) };
+        fingers.push_str(&format!("{label:<w$}"));
         for (s, row) in rows.iter_mut().enumerate() {
             if s == st {
                 row.push_str(&cell);
@@ -858,6 +873,7 @@ fn print_tab(tr: &Transcription, idx: &[usize]) {
     for s in (0..ns).rev() {
         out!("{:>2}|-{}|", labels.get(ns - 1 - s).map_or("", |l| l.as_str()), rows[s]);
     }
+    out!(" F| {fingers}|");
 }
 
 fn print_chord_lesson(tr: &Transcription, l: &ChordLesson) {

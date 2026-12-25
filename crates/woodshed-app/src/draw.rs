@@ -223,7 +223,7 @@ pub fn tab(ui: &mut Ui, t: &Tab) -> Option<f64> {
         let dim = if ahead { 0.45 } else { 1.0 };
         // how long it sounds, as a thin bar along the string
         p.line_segment([pos2(x, y), pos2(end, y)], Stroke::new(3.0, faint.gamma_multiply(0.5 * dim)));
-        let on = t.live && !ahead && t.at >= n.t && t.at < n.t + n.d.max(0.08);
+        let on = t.live && !ahead && t.at >= n.t && t.at < n.end();
         let Some(g) = write(ui, i, size, dim, on) else { return };
         let r = Rect::from_x_y_ranges(x - 8.0..=x + g.size().x, y - row / 2.0..=y + row / 2.0);
         let fill = match t.verdicts.get(&i) {

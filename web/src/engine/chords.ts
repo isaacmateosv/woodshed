@@ -8,7 +8,8 @@
 // prior, and (second pass) a key prior -> chord spans.
 
 import { RealFFT, hann } from './dsp.ts';
-import type { BeatGrid, Chord, ChordQuality } from './types.ts';
+import { chordShape } from './chordshapes.ts';
+import type { BeatGrid, Chord, ChordQuality, Tuning } from './types.ts';
 
 export const CHORD_TYPES: { q: ChordQuality; tones: number[]; suffix: string; prior: number; label: string }[] = [
   { q: 'maj', tones: [0, 4, 7], suffix: '', prior: 0, label: 'major' },
@@ -36,6 +37,91 @@ const HOP = 1024;
 
 interface Chroma { n: number; hop: number; t0: number; tune: number; treble: Float32Array; bass: Float32Array; energy: Float32Array }
 
+function peaksOf(sr: number, mag: Float64Array, size: number, lo: number, hi: number, out: [number, number][]) {
+  out.length = 0;
+  const binHz = sr / size;
+  const k0 = Math.max(2, Math.floor((440 * Math.pow(2, (lo - 69.5) / 12)) / binHz));
+  const k1 = Math.min(mag.length - 2, Math.ceil((440 * Math.pow(2, (hi - 68.5) / 12)) / binHz));
+  let mx = 0;
+  for (let k = k0; k <= k1; k++) if (mag[k] > mx) mx = mag[k];
+  const thr = mx * 0.0018; // -55 dB
+  for (let k = k0; k <= k1; k++) {
+    const m = mag[k];
+    if (m <= thr || m <= mag[k - 1] || m < mag[k + 1]) continue;
+    const a = Math.log(mag[k - 1] + 1e-12), b = Math.log(m + 1e-12), c = Math.log(mag[k + 1] + 1e-12);
+    const den = a - 2 * b + c, p = den !== 0 ? (0.5 * (a - c)) / den : 0;
+    out.push([(k + p) * binHz, Math.exp(b - 0.25 * (a - c) * p)]);
+  }
+}
+
+// Keep individual string octaves for sustained single grips, as in Rust check_held_grip.
+function sustainedLevels(x: Float32Array, sr: number, c: Chord) {
+  const size = c.d >= 0.75 ? 8192 : c.d >= 0.35 ? 4096 : 2048;
+  const fft = new RealFFT(size), win = hann(size), buf = new Float64Array(size), mag = new Float64Array(size / 2 + 1);
+  const peaks: [number, number][] = [];
+  const levels = Array.from({ length: 80 }, () => [0, 0, 0, 0, 0]);
+  for (let k = 0; k < 5; k++) {
+    const start = Math.max(0, Math.floor((c.t + (0.25 + k * 0.125) * c.d) * sr) - size / 2);
+    if (start + size > x.length) continue;
+    for (let i = 0; i < size; i++) buf[i] = x[start + i] * win[i];
+    fft.magnitude(buf, mag);
+    peaksOf(sr, mag, size, 32, 78, peaks);
+    const peak = Math.max(1e-12, ...peaks.map(p => p[1]));
+    for (const [hz, a] of peaks) {
+      const m = 69 + 12 * Math.log2(hz / 440), row = levels[Math.round(m)];
+      if (row && Math.abs(m - Math.round(m)) < 0.4) row[k] = Math.max(row[k], a / peak);
+    }
+  }
+  return levels.map(row => row.sort((a, b) => a - b)[2]);
+}
+
+export function checkHeldGrip(x: Float32Array, sr: number, chords: Chord[], tuning: Tuning) {
+  const duration = x.length / sr;
+  const main = chords.find(c => c.q !== 'N' && c.d >= 1 && c.d > duration * 0.5);
+  if (!main) return;
+  const power = (c: Chord) => {
+    const span = x.subarray(Math.floor(c.t * sr), Math.floor((c.t + c.d) * sr));
+    return span.reduce((sum, v) => sum + v * v, 0) / Math.max(1, span.length);
+  };
+  const reference = power(main), held = chordTones(main.root, main.q);
+  for (const c of chords) {
+    if (c.locked || c.q === 'N' || c.root === main.root || c.d >= 0.85 || !(c.t < 0.1 || duration - c.t - c.d < 0.15)) continue;
+    const levels = sustainedLevels(x, sr, c), tones = chordTones(c.root, c.q);
+    let total = 0, inside = 0, fresh = 0;
+    for (let m = 36; m <= 76; m++) {
+      const energy = levels[m] ** 2;
+      total += energy;
+      if (tones.includes(m % 12)) {
+        inside += energy;
+        if (!held.includes(m % 12)) fresh += energy;
+      }
+    }
+    const lowRoot = levels.some((a, m) => m >= 36 && m < 60 && m % 12 === c.root && a >= 0.1);
+    if ((c.d * sr < 4096 && !lowRoot) || (c.d < 0.5 && power(c) < 0.063 * reference) || inside <= 0.5 * total || fresh < 0.15 * total) {
+      c.q = 'N'; delete c.bass; c.conf = 0;
+    }
+  }
+  if (main.locked || main.conf >= 0.65 || !['5', 'maj7'].includes(main.q) || main.bass !== undefined) return;
+  const levels = sustainedLevels(x, sr, main);
+  for (const q of ['maj', 'min'] as const) {
+    if (main.q === 'maj7' && q === 'min') continue;
+    const shape = chordShape(main.root, q, tuning);
+    if (shape?.form !== 'open') continue;
+    const pitches = shape.frets.map((f, i) => f === null ? -1 : tuning.strings[i] + f);
+    if (!pitches.some(m => m % 12 === main.root && levels[m] >= 0.1)) continue;
+    const supports = pitches.some((m, i) => {
+      if (m < 0) return false;
+      if (main.q === '5') {
+        const [third, other] = q === 'maj' ? [4, m - 1] : [3, m + 1];
+        return (m - main.root) % 12 === third && levels[m] >= 0.06 && levels[m] > 3 * levels[other];
+      }
+      return (m - main.root) % 12 === 0 && chordShape(main.root, 'maj7', tuning)?.frets[i] === shape.frets[i]! - 1
+        && levels[m] >= 0.2 && levels[m] > 3 * levels[m - 1];
+    });
+    if (supports) { main.q = q; break; }
+  }
+}
+
 /** Per-frame treble and bass chroma from spectral peaks. Frames are centred at t0 + i*hop/sr. */
 export function chromagram(x: Float32Array, sr: number): Chroma {
   const wT = 4096, wB = 8192;
@@ -45,29 +131,13 @@ export function chromagram(x: Float32Array, sr: number): Chroma {
   const bufT = new Float64Array(wT), bufB = new Float64Array(wB);
   const magT = new Float64Array(wT / 2 + 1), magB = new Float64Array(wB / 2 + 1);
   const treble = new Float32Array(n * 12), bass = new Float32Array(n * 12), energy = new Float32Array(n);
-  const peaksOf = (mag: Float64Array, size: number, lo: number, hi: number, out: [number, number][]) => {
-    out.length = 0;
-    const binHz = sr / size;
-    const k0 = Math.max(2, Math.floor((440 * Math.pow(2, (lo - 69.5) / 12)) / binHz));
-    const k1 = Math.min(mag.length - 2, Math.ceil((440 * Math.pow(2, (hi - 68.5) / 12)) / binHz));
-    let mx = 0;
-    for (let k = k0; k <= k1; k++) if (mag[k] > mx) mx = mag[k];
-    const thr = mx * 0.0018; // -55 dB
-    for (let k = k0; k <= k1; k++) {
-      const m = mag[k];
-      if (m <= thr || m <= mag[k - 1] || m < mag[k + 1]) continue;
-      const a = Math.log(mag[k - 1] + 1e-12), b = Math.log(m + 1e-12), c = Math.log(mag[k + 1] + 1e-12);
-      const den = a - 2 * b + c, p = den !== 0 ? (0.5 * (a - c)) / den : 0;
-      out.push([(k + p) * binHz, Math.exp(b - 0.25 * (a - c) * p)]);
-    }
-  };
   // pass 1: tuning (weighted circular mean of the peaks' deviation from equal temperament)
   const pk: [number, number][] = [];
   let sx = 0, sy = 0;
   for (let i = 0; i < n; i += 4) {
     for (let k = 0; k < wT; k++) bufT[k] = x[i * HOP + k] * hT[k];
     fT.magnitude(bufT, magT);
-    peaksOf(magT, wT, 48, 96, pk);
+    peaksOf(sr, magT, wT, 48, 96, pk);
     for (const [f, a] of pk) {
       const d = 69 + 12 * Math.log2(f / 440);
       const ang = 2 * Math.PI * (d - Math.round(d)), w = Math.sqrt(a);
@@ -90,12 +160,12 @@ export function chromagram(x: Float32Array, sr: number): Chroma {
     const off = i * HOP;
     for (let k = 0; k < wT; k++) bufT[k] = x[off + k] * hT[k];
     fT.magnitude(bufT, magT);
-    peaksOf(magT, wT, 43, 96, pk);
+    peaksOf(sr, magT, wT, 43, 96, pk);
     energy[i] = fold(pk, treble, i);
     const offB = off + wT / 2 - wB / 2;
     for (let k = 0; k < wB; k++) { const j = offB + k; bufB[k] = j >= 0 && j < x.length ? x[j] * hB[k] : 0; }
     fB.magnitude(bufB, magB);
-    peaksOf(magB, wB, 28, 55, pk);
+    peaksOf(sr, magB, wB, 28, 55, pk);
     fold(pk, bass, i);
   }
   return { n, hop: HOP / sr, t0: wT / 2 / sr, tune, treble, bass, energy };

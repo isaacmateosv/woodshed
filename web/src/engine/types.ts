@@ -45,6 +45,8 @@ export interface Note {
   // fingering, filled by lesson stage (or locked by user edit)
   str?: number;     // 0 = lowest string
   fret?: number;
+  readonly hand?: number;   // derived index position, omitted from saved notes
+  readonly finger?: number; // 1–4, omitted on taps and open strings
   locked?: boolean; // user-edited: never re-fingered or dropped
 }
 

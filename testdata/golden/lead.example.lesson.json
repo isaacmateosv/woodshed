@@ -435,7 +435,7 @@
         {
           "kind": "shape",
           "label": "Hand map",
-          "text": "2 hand positions: frets 5–8, then fret 2. First note: e string, fret 8."
+          "text": "2 hand positions: frets 5–8, then frets 2–5. First note: e string, fret 8."
         },
         {
           "kind": "interval",

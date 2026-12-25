@@ -26,6 +26,7 @@ struct Asked {
     beat: Option<BeatAsk>,
     voice: Option<usize>,
     separate: bool,
+    tuning: Option<String>,
 }
 
 impl App {
@@ -115,13 +116,24 @@ impl App {
                     }
                 });
             }
-            Some(Study::Line { tr, lesson }) => self.line_page(ui, tr, lesson, &page, show_neck, &mut asked),
+            Some(Study::Line { tr, lesson, plan }) => self.line_page(ui, tr, lesson, plan, &page, show_neck, &mut asked),
             Some(Study::Chords { tr, lesson }) => self.chords_page(ui, tr, lesson, &page, show_neck, &mut asked),
         }
         self.act(asked);
     }
 
     fn act(&mut self, asked: Asked) {
+        if let Some(tuning) = asked.tuning {
+            self.stop();
+            if self.part == Part::Bass {
+                self.bass_tuning = tuning;
+            } else {
+                self.guitar_tuning = tuning;
+            }
+            self.score = None;
+            self.analyse_all();
+            return;
+        }
         if asked.separate {
             self.start_separation();
         }
@@ -148,7 +160,16 @@ impl App {
 
     // ---------------------------------------------------------------- a single line: solo or bass
 
-    fn line_page(&self, ui: &mut Ui, tr: &Transcription, lesson: &Lesson, page: &Page, show_neck: bool, asked: &mut Asked) {
+    fn line_page(
+        &self,
+        ui: &mut Ui,
+        tr: &Transcription,
+        lesson: &Lesson,
+        plan: &[hand::Press],
+        page: &Page,
+        show_neck: bool,
+        asked: &mut Asked,
+    ) {
         let sel = self.sel;
         let Some(ph) = lesson.phrases.get(sel) else {
             ui.label("No phrases were found in this part.");
@@ -203,18 +224,16 @@ impl App {
         ui.add_space(10.0);
 
         let neck = stage().show(ui, |ui| {
-            let bass = woodshed_core::fretboard::is_bass(&lesson.tuning);
-            let plan = hand::plan(&tr.notes, bass);
             let (mut lo, mut hi) = (ph.position.lo.max(1) - 1, ph.position.hi + 1);
-            for p in plan.iter().filter(|p| ph.note_idx.contains(&p.note)) {
-                (lo, hi) = (lo.min(p.hand), hi.max(p.hand + 3));
+            for p in ph.note_idx.iter().filter_map(|&i| tr.notes[i].hand) {
+                (lo, hi) = (lo.min(p), hi.max(p + 3));
             }
             // until the music plays, the hand holds the note that comes first from here
             let at = pos.unwrap_or_else(|| {
-                let first = ph.note_idx.iter().map(|&k| &tr.notes[k]).find(|n| n.fret.is_some_and(|f| f > 0) && n.end() > here);
+                let first = ph.note_idx.iter().map(|&k| &tr.notes[k]).find(|n| n.fret.is_some() && n.end() > here);
                 first.map_or(here, |n| n.t.max(here))
             });
-            let hand_at = |t: f64| hand::at(&tr.notes, &plan, lesson.tuning.strings.len(), t);
+            let hand_at = |t: f64| hand::at(&tr.notes, plan, lesson.tuning.strings.len(), t);
             let on = &self.showing;
             let extra = neck::Extra {
                 // strings move in song time, so in slow motion when it is slowed down
@@ -222,9 +241,9 @@ impl App {
                 muted: vec![],
                 hand: on.hand.then(|| hand_at(at)).flatten(),
                 solid: on.solid,
-                numbers: true,
+                numbers: on.labels != Labels::Fingers,
             };
-            let dots = neck_dots(tr, lesson, sel, on, pos);
+            let dots = neck_dots(tr, lesson, sel, on, if on.labels == Labels::Fingers { Some(at) } else { pos });
             // in a phrase that goes all over the neck, the picture leaves for the next place just before
             // the hand does
             let there = hand_at(at + 0.2).map_or(lo, |h| h.index.round() as i32);
@@ -449,6 +468,11 @@ impl App {
             asked.voice = voice_switch(ui, g1.tr(), &self.voices, self.voice, !self.sides.is_empty());
             ui.add_space(8.0);
         }
+        if self.part == Part::Lead && self.stems.is_some() && !tr.settings.stem && self.track.as_ref().is_some_and(|t| t.example.is_none())
+        {
+            ui.label(RichText::new("Lead read from the original mix. The separated guitar lost too much of the line.").color(WARN));
+            ui.add_space(8.0);
+        }
         if self.part == Part::Bass && !tr.settings.stem && self.track.as_ref().is_some_and(|t| t.example.is_none()) {
             let busy = matches!(self.sep, Sep::Running(..) | Sep::Installing(..));
             ui.horizontal(|ui| {
@@ -484,6 +508,30 @@ impl App {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.menu_button("Show ▾", |ui| {
                 ui.set_min_width(230.0);
+                if self.track.as_ref().is_some_and(|t| t.example.is_none()) {
+                    let busy = self.loading
+                        || self.input.is_some()
+                        || self.scoring
+                        || self.calib.is_some()
+                        || matches!(self.sep, Sep::Running(..) | Sep::Installing(..))
+                        || self.parts.iter().any(|p| matches!(p, PartState::Running(..)));
+                    let bass = self.part == Part::Bass;
+                    let selected = if bass { &self.bass_tuning } else { &self.guitar_tuning };
+                    ui.add_enabled_ui(!busy, |ui| {
+                        ui.menu_button("Tuning", |ui| {
+                            use woodshed_core::fretboard::{is_bass, tunings};
+                            ui.label(theme::meta(if bass { "Bass on this track" } else { "Lead and rhythm on this track" }));
+                            for t in tunings().into_iter().filter(|t| is_bass(t) == bass) {
+                                let current = *selected == t.id;
+                                if ui.selectable_label(current, t.name).clicked() && !current {
+                                    asked.tuning = Some(t.id);
+                                    ui.close();
+                                }
+                            }
+                        });
+                    });
+                    ui.separator();
+                }
                 theme::check(ui, &mut new.hand, "The hand").on_hover_text("Where it sits, and which finger plays each note (F)");
                 ui.add_enabled_ui(new.hand, |ui| {
                     theme::setting(ui, 40.0, "Solid", |ui| ui.add(level(&mut new.solid, 0.2..=1.0)))
@@ -498,6 +546,8 @@ impl App {
                     ui.label(theme::eyebrow("On the dots"));
                     theme::choice(ui, &mut new.labels, Labels::Degrees, "Degrees of the scale");
                     theme::choice(ui, &mut new.labels, Labels::Names, "Note names");
+                    theme::choice(ui, &mut new.labels, Labels::Fingers, "Fretting fingers")
+                        .on_hover_text("1 index · 2 middle · 3 ring · 4 little · 0 open · T tap");
                 }
             });
         });
@@ -1101,12 +1151,21 @@ fn neck_dots(tr: &Transcription, lesson: &woodshed_core::lesson::Lesson, sel: us
     for (k, &i) in ph.note_idx.iter().enumerate() {
         let n = &tr.notes[i];
         let (Some(s), Some(f)) = (n.string, n.fret) else { continue };
-        let active = pos.is_some_and(|p| p >= n.t && p < n.t + n.d.max(0.08));
+        let active = pos.is_some_and(|p| p >= n.t && p < n.end());
+        let finger = || match n.finger {
+            Some(k) => k.to_string(),
+            None if n.art == woodshed_core::types::Articulation::Tap => "T".to_string(),
+            None => "0".to_string(),
+        };
         if let Some(d) = seen.get_mut(&(s, f)) {
+            if active && on.labels == Labels::Fingers {
+                d.label = finger();
+            }
             d.active |= active;
             continue;
         }
         let label = match on.labels {
+            Labels::Fingers => finger(),
             Labels::Degrees => ph.degrees.get(k).cloned().unwrap_or_default(),
             Labels::Names => ph.names.get(k).cloned().unwrap_or_default(),
         };
@@ -1126,6 +1185,7 @@ fn neck_dots(tr: &Transcription, lesson: &woodshed_core::lesson::Lesson, sel: us
                 continue;
             }
             let label = match on.labels {
+                Labels::Fingers => String::new(),
                 Labels::Degrees => DEG[(q - tonic).rem_euclid(12) as usize].replace("♭5", if lyd { "♯4" } else { "♭5" }),
                 Labels::Names => spell(p as f64, key.tonic, key.quality, false, lyd),
             };
@@ -1171,6 +1231,23 @@ fn level(v: &mut f32, range: std::ops::RangeInclusive<f32>) -> egui::Slider<'_> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finger_labels_follow_the_current_visit_to_a_fret() {
+        let example = woodshed_core::demo::example_transcription(Part::Lead);
+        let Study::Line { tr, lesson, .. } = Study::line(example, &Default::default()) else { unreachable!() };
+        let on = Showing { labels: Labels::Fingers, scale: true, ..Showing::default() };
+        for (sel, phrase) in lesson.phrases.iter().enumerate() {
+            for &i in &phrase.note_idx {
+                let n = &tr.notes[i];
+                let dots = neck_dots(&tr, &lesson, sel, &on, Some(n.t + 0.5 * n.d));
+                let d = dots.iter().find(|d| d.active && Some(d.s) == n.string && Some(d.f) == n.fret).unwrap();
+                let expected =
+                    if n.art == woodshed_core::types::Articulation::Tap { "T".into() } else { n.finger.unwrap_or(0).to_string() };
+                assert_eq!(d.label, expected, "at {}", n.t);
+            }
+        }
+    }
 
     #[test]
     fn a_take_is_summed_up_in_words_without_the_zeros() {

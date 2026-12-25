@@ -194,3 +194,66 @@ fn random_phrases_always_get_a_playable_fingering() {
         }
     }
 }
+
+#[test]
+fn a_slide_keeps_one_finger_and_carries_the_position_even_into_a_pull() {
+    use Articulation::*;
+    let mut ns = [note(0.0, 0.3, 62, Pick), note(0.3, 0.25, 64, Slide), note(0.55, 0.2, 62, Pull)];
+    assign_fingering(&mut ns, &tuning_by_id("std"));
+    assert_eq!(ns[1].art, Slide);
+    assert_eq!(ns[0].finger, ns[1].finger);
+    assert_eq!(ns[0].hand.unwrap() + 2, ns[1].hand.unwrap());
+    assert_eq!(ns[2].art, Pull);
+    assert!(ns[2].finger < ns[1].finger);
+    assert_eq!(ns[1].hand, ns[2].hand);
+    assert!(ns.iter().all(|n| n.string == ns[0].string && n.fret > Some(0)));
+}
+
+#[test]
+fn two_high_frets_in_a_legato_stretch_need_two_different_fingers() {
+    use Articulation::*;
+    let mut ns = [note(0.0, 0.1, 69, Pick), note(0.1, 0.1, 72, Hammer), note(0.2, 0.1, 73, Hammer)];
+    for n in &mut ns {
+        n.string = Some(5);
+        n.fret = Some(n.p - 64);
+        n.locked = true;
+    }
+    assign_fingering(&mut ns, &tuning_by_id("std"));
+    assert_eq!(ns.each_ref().map(|n| n.hand), [Some(5); 3]);
+    assert_eq!(ns.each_ref().map(|n| n.finger), [Some(1), Some(3), Some(4)]);
+}
+
+#[test]
+fn a_bend_on_an_open_pitch_uses_a_supported_fretted_alternative() {
+    let mut n = note(0.0, 0.4, 64, Articulation::Pick);
+    n.bend = Some(2.0);
+    assign_fingering(std::slice::from_mut(&mut n), &tuning_by_id("std"));
+    assert_eq!((n.string, n.fret, n.finger), (Some(4), Some(5), Some(3)));
+}
+
+#[test]
+fn an_isolated_fast_string_skip_does_not_turn_the_run_into_tapping() {
+    use Articulation::*;
+    let mut ns = [note(0.0, 0.1, 64, Pick), note(0.1, 0.1, 72, Pick), note(0.2, 0.1, 64, Pick)];
+    woodshed_core::notes::refine_articulation(&mut ns, None);
+    assert!(ns.iter().all(|n| n.art == Pick));
+}
+
+#[test]
+fn a_slide_cannot_start_on_an_open_string_or_across_a_rest() {
+    use Articulation::*;
+    let mut ns = [note(0.0, 0.1, 40, Pick), note(0.1, 0.1, 42, Slide), note(1.0, 0.1, 44, Slide)];
+    assign_fingering(&mut ns, &tuning_by_id("std"));
+    assert!(ns.iter().all(|n| n.art == Pick));
+}
+
+#[test]
+fn a_wide_bend_has_room_for_support_on_the_treble_strings() {
+    for (id, fret) in [("std", 3), ("eb", 4), ("7std", 3)] {
+        let mut n = note(0.0, 1.2, 58, Articulation::Pick);
+        n.bend = Some(2.0);
+        let tuning = tuning_by_id(id);
+        assign_fingering(std::slice::from_mut(&mut n), &tuning);
+        assert_eq!((n.string, n.fret, n.finger), (Some(tuning.strings.len() - 3), Some(fret), Some(3)));
+    }
+}

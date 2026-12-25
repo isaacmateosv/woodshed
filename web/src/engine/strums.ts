@@ -76,7 +76,27 @@ export function detectStrums(x: Float32Array, sr: number, chords: Chord[], cands
   const scored = scoreStrums(x, sr, chords, cands);
   const tonals = scored.map(s => s.tonal).filter(v => v > 0).sort((a, b) => a - b);
   const tref = tonals.length ? tonals[Math.floor(tonals.length * 0.9)] : 1;
-  const kept = scored.filter(s => s.tonal >= 0.25 * tref);
+  let kept = scored.filter(s => s.tonal >= 0.25 * tref);
+  // A ringing chord can put the flux reference down at the noise floor.
+  // Match Rust gate_resonance, leaving ordinary strumming untouched.
+  if (kept.length >= 8) {
+    const power = (a: number, b: number) => {
+      let sum = 0;
+      for (let i = a + 1; i < b; i++) sum += (x[i] - x[i - 1]) ** 2;
+      return sum / Math.max(1, b - a);
+    };
+    const attacks = kept.map(h => {
+      const at = Math.min(x.length, Math.max(0, Math.floor(h.t * sr)));
+      const before = power(Math.max(0, at - Math.floor(0.07 * sr)), at);
+      const after = power(at, Math.min(x.length, at + Math.floor(0.12 * sr)));
+      return { after, rising: after > 1.6 * before };
+    });
+    const levels = attacks.map(a => a.after).sort((a, b) => a - b);
+    const peak = levels[levels.length - 1];
+    if (attacks.filter(a => a.rising).length * 5 <= kept.length && peak >= 32 * levels[levels.length >> 1]) {
+      kept = kept.filter((_, i) => attacks[i].rising && attacks[i].after >= 0.01 * peak);
+    }
+  }
   const str = (s: StrumCandidate) => s.v * Math.min(1, s.tonal / (0.5 * tref));
   const vals = kept.map(str).sort((a, b) => a - b);
   const ref = vals.length ? vals[Math.floor(vals.length * 0.9)] : 1;

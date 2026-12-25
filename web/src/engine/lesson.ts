@@ -504,16 +504,14 @@ function mnemonics(ph: Phrase, ns: Note[], P: number[], c: { nameOf: (p: number)
       const said = cycle.map(n => word[n.art] ?? n.art).join(', ');
       out.push({ kind: 'shape', label: 'Hand pattern', text: `${cyc} on the ${c.labels[taps[0].str ?? 0]} string: "${said}". The fretting hand stays put; only the tapping finger travels.` });
     } else {
-      const fretted = fr.filter(n => n.fret! > 0);
-      if (fretted.length) {
-        // group consecutive notes into hand positions (a 4-fret window each)
-        const pos: { lo: number; hi: number; at: number }[] = [];
-        fretted.forEach((n, k) => {
-          const g = pos[pos.length - 1];
-          if (g && Math.max(g.hi, n.fret!) - Math.min(g.lo, n.fret!) <= 4) { g.lo = Math.min(g.lo, n.fret!); g.hi = Math.max(g.hi, n.fret!); }
-          else pos.push({ lo: n.fret!, hi: n.fret!, at: k });
-        });
-        const merged = pos.filter((g, k) => k === 0 || !(g.lo === pos[k - 1].lo && g.hi === pos[k - 1].hi));
+      const merged: { lo: number; hi: number }[] = [];
+      for (const n of fr) {
+        if (n.hand === undefined) continue;
+        const g = merged.at(-1);
+        if (g?.lo === n.hand) g.hi = Math.max(g.hi, n.fret!);
+        else merged.push({ lo: n.hand, hi: n.fret! });
+      }
+      if (merged.length) {
         const firstStr = c.labels[fr[0].str ?? 0];
         const text = merged.length === 1
           ? `One hand position: index finger at fret ${merged[0].lo}${merged[0].hi > merged[0].lo ? `, reaching up to ${merged[0].hi}` : ''}. First note: ${firstStr} string, fret ${fr[0].fret}.`

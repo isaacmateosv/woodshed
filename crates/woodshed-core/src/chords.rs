@@ -169,6 +169,133 @@ pub fn chromagram(x: &[f32], sr: f64) -> Chroma {
     Chroma { n, hop: HOP as f64 / sr, t0: w_t as f64 / 2.0 / sr, tune, treble, bass, energy }
 }
 
+/// A held grip can outlast both a quiet count-in and a noisy release. Check
+/// uncertain open-chord readings against individual string fundamentals before
+/// folding octaves together. Leave progressions and confident readings alone.
+pub(crate) fn check_held_grip(x: &[f32], sr: f64, chords: &mut [Chord], tuning: &crate::types::Tuning) {
+    use crate::chordshapes::chord_shape;
+    use ChordQuality::*;
+    let duration = x.len() as f64 / sr;
+    let Some(main) = chords.iter().find(|c| c.q != N && c.d >= 1.0 && c.d > duration * 0.5) else { return };
+    let power = |c: &Chord| {
+        let index = |t: f64| ((t * sr) as usize).min(x.len());
+        let span = &x[index(c.t)..index(c.t + c.d)];
+        span.iter().map(|v| (*v as f64).powi(2)).sum::<f64>() / span.len().max(1) as f64
+    };
+    let reference = power(main);
+    let root = main.root;
+    let held = chord_tones(root, main.q);
+    for c in chords.iter_mut().filter(|c| !c.locked && c.q != N && c.root != root) {
+        // At the clip edges, room noise and the release can win a partial beat.
+        // Require most of the stable pitch energy to support the new grip.
+        if c.d < 0.85 && (c.t < 0.1 || duration - c.t - c.d < 0.15) {
+            let levels = sustained_levels(x, sr, c);
+            let tones = chord_tones(c.root, c.q);
+            let mut total = 0.0;
+            let mut inside = 0.0;
+            let mut fresh = 0.0;
+            for (m, amp) in levels.iter().enumerate().take(77).skip(36) {
+                total += amp * amp;
+                if tones.contains(&((m % 12) as i32)) {
+                    inside += amp * amp;
+                    if !held.contains(&((m % 12) as i32)) {
+                        fresh += amp * amp;
+                    }
+                }
+            }
+            // A fragment shorter than one treble analysis window cannot
+            // establish a change from ringing upper partials alone.
+            let low_root = (36..60).any(|m| m % 12 == c.root && levels[m as usize] >= 0.1);
+            if (c.d * sr < 4096.0 && !low_root)
+                || (c.d < 0.5 && power(c) < 0.063 * reference)
+                || inside <= 0.5 * total
+                || fresh < 0.15 * total
+            {
+                (c.q, c.bass, c.conf) = (N, None, 0.0);
+            }
+        }
+    }
+    let Some(c) = chords.iter_mut().find(|c| c.d > duration * 0.5) else { return };
+    if c.locked || c.conf >= 0.65 || !matches!(c.q, Five | Maj7) || c.bass.is_some() {
+        return;
+    }
+    let levels = sustained_levels(x, sr, c);
+    let strength = |m: i32| levels.get(m as usize).copied().unwrap_or(0.0);
+    let pitch = |i: usize, f: i32| tuning.strings[i] + f;
+    for q in [Maj, Min] {
+        if c.q == Maj7 && q == Min {
+            continue;
+        }
+        let Some(shape) = chord_shape(c.root, q, tuning).filter(|s| s.form == "open") else { continue };
+        let has_root =
+            shape.frets.iter().enumerate().any(|(i, f)| f.is_some_and(|f| pitch(i, f) % 12 == c.root && strength(pitch(i, f)) >= 0.1));
+        if !has_root {
+            continue;
+        }
+        let supports = shape.frets.iter().enumerate().any(|(i, f)| {
+            let Some(f) = f else { return false };
+            let m = pitch(i, *f);
+            if c.q == Five {
+                // A sustained third at the actual string octave, well clear
+                // of the competing third. A fifth alone keeps the power chord.
+                let (third, other) = if q == Maj { (4, m - 1) } else { (3, m + 1) };
+                (m - c.root) % 12 == third && strength(m) >= 0.06 && strength(m) > 3.0 * strength(other)
+            } else {
+                // One fret distinguishes the two grips on this string.
+                (m - c.root) % 12 == 0
+                    && chord_shape(c.root, Maj7, tuning).is_some_and(|s| s.frets[i] == Some(f - 1))
+                    && strength(m) >= 0.2
+                    && strength(m) > 3.0 * strength(m - 1)
+            }
+        });
+        if supports {
+            c.q = q;
+            break;
+        }
+    }
+}
+
+/// Median peak amplitude relative to the loudest fundamental in each of
+/// five windows in the middle half of the held chord.
+fn sustained_levels(x: &[f32], sr: f64, c: &Chord) -> [f64; 80] {
+    let size = if c.d >= 0.75 {
+        8192
+    } else if c.d >= 0.35 {
+        4096
+    } else {
+        2048
+    };
+    let mut fft = RealFft::new(size);
+    let win = hann(size);
+    let mut buf = vec![0.0; size];
+    let mut mag = vec![0.0; size / 2 + 1];
+    let mut peaks = vec![];
+    let mut levels = [[0.0_f64; 5]; 80];
+    for k in 0..5 {
+        let center = ((c.t + (0.25 + k as f64 * 0.125) * c.d) * sr) as usize;
+        let start = center.saturating_sub(size / 2);
+        let Some(span) = x.get(start..start + size) else { continue };
+        for i in 0..size {
+            buf[i] = span[i] as f64 * win[i];
+        }
+        fft.magnitude(&buf, &mut mag);
+        peaks_of(&mag, size, sr, 32.0, 78.0, &mut peaks);
+        let peak = peaks.iter().map(|p| p.1).fold(1e-12, f64::max);
+        for &(hz, a) in &peaks {
+            let m = 69.0 + 12.0 * (hz / 440.0).log2();
+            if (m - m.round()).abs() < 0.4
+                && let Some(row) = levels.get_mut(m.round() as usize)
+            {
+                row[k] = row[k].max(a / peak);
+            }
+        }
+    }
+    levels.map(|mut row| {
+        row.sort_by(f64::total_cmp);
+        row[2]
+    })
+}
+
 /// Harmonic template: each chord tone with its first overtones, z-normalised.
 fn template(root: usize, tones: &[i32]) -> [f64; 12] {
     let mut v = [0.0f64; 12];
@@ -736,4 +863,26 @@ pub fn key_of_histogram(h: &[f64]) -> KeyGuess {
         }
     }
     best
+}
+
+#[test]
+fn an_ambiguous_held_grip_requires_a_sustained_third_and_respects_locks() {
+    use ChordQuality::*;
+    let sr = 22050.0;
+    let tuning = crate::fretboard::tuning_by_id("std");
+    let check = |third: Option<f64>, locked: bool| {
+        let x: Vec<f32> = (0..44100)
+            .map(|i| {
+                let phase = i as f64 * std::f64::consts::TAU / sr;
+                ((phase * 146.83).sin() + (phase * 220.0).sin() + (phase * third.unwrap_or(0.0)).sin()) as f32
+            })
+            .collect();
+        let mut chords = [Chord { conf: 0.5, locked, ..Chord::new(0.0, 2.0, 2, Five) }];
+        check_held_grip(&x, sr, &mut chords, &tuning);
+        chords[0].q
+    };
+    assert_eq!(check(None, false), Five);
+    assert_eq!(check(Some(369.99), false), Maj);
+    assert_eq!(check(Some(349.23), false), Min);
+    assert_eq!(check(Some(369.99), true), Five);
 }

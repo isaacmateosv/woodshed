@@ -12,7 +12,7 @@ import type { Progress } from '../store.ts';
 import { AskClaude, Bullets, Mnemonics, Seg, StatBars, pct, usePos } from './common.tsx';
 import { Fretboard, PitchCurve, TabStaff, type FretDot } from './svg.tsx';
 
-export type LabelMode = 'deg' | 'name' | 'role';
+export type LabelMode = 'deg' | 'name' | 'role' | 'finger';
 const ROLE_CLS: Record<string, string> = { ct: 'ct', appr: 'appr', pass: 'pass', nb: 'nb', col: 'col', '': '' };
 
 export const phraseNotes = (tr: Transcription, ph: Phrase) => ph.noteIdx.map(i => tr.notes[i]);
@@ -101,14 +101,20 @@ export function PhraseStrip({ L, sel, onSel, progress, prefix }: { L: Lesson; se
 
 function neckDots(notes: Note[], ph: Phrase, L: Lesson, mode: LabelMode, lo: number, hi: number, activeId: string | null): FretDot[] {
   const t = L.tuning, tonic = L.key.tonic;
-  const label = (i: number) => (mode === 'name' ? ph.names[i] : mode === 'role' && ph.roles?.[i] ? ph.roles[i] : ph.degrees[i]);
+  const label = (i: number) => {
+    if (mode === 'finger') return notes[i].art === 'tap' ? 'T' : String(notes[i].finger ?? 0);
+    return mode === 'name' ? ph.names[i] : mode === 'role' && ph.roles?.[i] ? ph.roles[i] : ph.degrees[i];
+  };
   const seen = new Map<string, FretDot>();
   notes.forEach((n, i) => {
     if (n.str === undefined || n.fret === undefined) return;
     const k = `${n.str}:${n.fret}`;
     const root = ((n.p % 12) + 12) % 12 === tonic;
     const d = seen.get(k);
-    if (d) { if (n.id === activeId) d.active = true; return; }
+    if (d) {
+      if (n.id === activeId) { d.active = true; d.label = label(i); }
+      return;
+    }
     seen.set(k, { s: n.str, f: n.fret, label: label(i), kind: root ? 'root' : 'play', active: n.id === activeId });
   });
   // the rest of the phrase's scale around it: the box the line lives in
@@ -119,7 +125,7 @@ function neckDots(notes: Note[], ph: Phrase, L: Lesson, mode: LabelMode, lo: num
       if (!steps.includes(q) || seen.has(`${s}:${f}`)) continue;
       if (f === 0 && lo > 2) continue;
       const deg = mode === 'name' ? spell(p, tonic, L.key.quality) : ph.degrees.length ? degreeOf(q, tonic, L) : '';
-      seen.set(`${s}:${f}`, { s, f, label: mode === 'role' ? '' : deg, kind: q === tonic ? 'ghostRoot' : 'ghost' });
+      seen.set(`${s}:${f}`, { s, f, label: mode === 'role' || mode === 'finger' ? '' : deg, kind: q === tonic ? 'ghostRoot' : 'ghost' });
     }
   }
   return [...seen.values()];
@@ -134,7 +140,7 @@ function degreeOf(q: number, tonic: number, L: Lesson) {
 
 export function LiveNeck({ notes, ph, L, mode, lo, hi, title }: { notes: Note[]; ph: Phrase; L: Lesson; mode: LabelMode; lo: number; hi: number; title: string }) {
   const pos = usePos();
-  const active = pos === null ? null : notes.find(n => pos >= n.t && pos < n.t + Math.max(n.d, 0.08))?.id ?? null;
+  const active = pos === null ? null : notes.find(n => pos >= n.t && pos < n.t + n.d)?.id ?? null;
   const dots = useMemo(() => neckDots(notes, ph, L, mode, lo, hi, active), [notes, ph, L, mode, lo, hi, active]);
   const view = useNeckView();
   return view === 'player'
@@ -187,6 +193,7 @@ export function PhraseDetail({ tr, L, part, sel, chunk, setChunk, mode, setMode,
   const tn = tonicName(L.key.tonic, L.key.quality);
   const bars = Math.max(1, Math.round(((ph.t1 - ph.t0) * L.grid.bpm) / 60 / (L.grid.beatsPerBar || 4)));
   const modes: { v: LabelMode; label: string }[] = [{ v: 'deg', label: 'Degrees' }, { v: 'name', label: 'Notes' }];
+  modes.push({ v: 'finger', label: 'Fingers' });
   if (ph.roles?.some(r => r)) modes.push({ v: 'role', label: 'Over chord' });
   const chunks = ph.chunks.length > 1 ? ph.chunks : [];
 
@@ -235,12 +242,12 @@ export function PhraseDetail({ tr, L, part, sel, chunk, setChunk, mode, setMode,
     {
       id: 'find', title: 'Find it on the neck', goal: 'Know where your hand sits before you play a note.',
       body: <>
-        <p>{frets.length ? `Your hand stays around frets ${lo}–${hi}${box}.` : 'It uses open strings.'} The filled dots are the notes of the phrase; the outlined ones are the rest of the {ph.scale.name}, the "safe" notes around it. Play the scale shape once, slowly, saying the note names or the degrees out loud.</p>
+        <p>{frets.length ? `The phrase uses frets ${lo}–${hi}${box}.` : 'It uses open strings.'} The filled dots show the notes of the phrase. The outlines show the rest of the {ph.scale.name}. Play the scale shape once, slowly, saying the note names or the degrees out loud.</p>
         <LiveNeck notes={notes} ph={ph} L={L} mode={mode} lo={winLo} hi={winHi} title={`Neck diagram for phrase ${sel + 1}`} />
         <div class="neck-head">
           <Seg id="labels" label="Labels on the neck" small value={mode} options={modes} onChange={setMode} />
           <NeckViewSwitch />
-          <span class="fine">Filled: notes played · outlined: the rest of the scale · squares: {tn}</span>
+          <span class="fine">{mode === 'finger' ? '1 index · 2 middle · 3 ring · 4 little · 0 open · T tap' : `Filled: notes played · outlined: the rest of the scale · squares: ${tn}`}</span>
         </div>
         {where.length > 0 && <Bullets items={where} />}
       </>,

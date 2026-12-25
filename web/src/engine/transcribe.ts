@@ -1,11 +1,12 @@
 // Audio -> Transcription. Pure function over a mono Float32Array; runs in a Web Worker or Node.
 // The part decides what is followed: the lead line, the bass line, or the chords and strums.
 
+import { tuningById } from './fretboard.ts';
 import { biquad } from './dsp.ts';
 import { analyseFrames, defaultParams, defaultTrackOptions, dropAccompaniment, extendTails, filterContours, preferSubOctave, trackLead } from './pitch.ts';
 import { refineArticulation, segment } from './notes.ts';
 import { trackBeats } from './tempo.ts';
-import { downbeatFromChords, recognizeChords } from './chords.ts';
+import { checkHeldGrip, downbeatFromChords, recognizeChords } from './chords.ts';
 import { detectStrums, strumCandidates } from './strums.ts';
 import { CONTOUR_STEP, partOf, type Settings, type Transcription } from './types.ts';
 
@@ -83,10 +84,13 @@ export function transcribe(input: TranscribeInput, progress: ProgressFn = () => 
   const xLow = x0.slice();
   biquad(xLow, 'highpass', 30, ANALYSIS_SR);
   const xPitch = part === 'bass' ? xLow : x0;
-  if (part !== 'bass') biquad(xPitch, 'highpass', 90, ANALYSIS_SR);
+  const lowest = tuningById(settings.tuning).strings[0];
+  const cut = lowest < 38 ? 0.85 * 440 * 2 ** ((lowest - 69) / 12) : 90;
+  if (part !== 'bass') biquad(xPitch, 'highpass', cut, ANALYSIS_SR);
 
   const instrument = part === 'bass' ? 'bass' : 'guitar';
   const params = { ...defaultParams(instrument, ANALYSIS_SR), salience: part !== 'rhythm' };
+  params.midiLo = Math.min(params.midiLo, lowest - 1);
   const listen = part === 'rhythm' ? 'Listening for attacks' : 'Listening to the spectrum';
   progress(listen, 0);
   const fd = analyseFrames(xPitch, params, f => progress(listen, f * (part === 'rhythm' ? 0.4 : 0.65)));
@@ -107,6 +111,22 @@ export function transcribe(input: TranscribeInput, progress: ProgressFn = () => 
     extendTails(fd, tr);
     progress('Finding notes and techniques', 0.8);
     const seg = segment({ midi: tr.midi, energy: tr.energy, bright: tr.bright, strength: tr.strength, flux: fd.flux, hop, t0 });
+    if (part === 'lead') {
+      // Short, weak fragments need upper partials of the tracked pitch (see Rust clean_lead).
+      const frame = (t: number) => Math.max(0, Math.round((t - t0) / hop));
+      seg.notes = seg.notes.filter((n, i, notes) => {
+        const a = notes[i - 1], b = notes[i + 1];
+        // Falling pitch overshoot before the next attack (Rust reject_pitch_spurs).
+        if (a && b && n.art === 'legato' && !n.locked && !n.bend && !n.slideIn && !n.slideOut && !n.trem
+          && n.d < 0.045 && n.conf < 0.55 && Math.min(a.d, b.d) >= 0.12 && Math.min(a.conf, b.conf) >= 0.6
+          && Math.abs(n.p - a.p) === 1 && b.p - a.p === a.p - n.p
+          && Math.abs(n.t - a.t - a.d) < 0.03 && Math.abs(b.t - n.t - n.d) < 0.03
+          && (seg.evidence.get(n.id)?.rise ?? 1) <= 0 && (seg.evidence.get(b.id)?.rise ?? 0) >= 3) return false;
+        if (n.locked || n.conf >= 0.3 || n.d >= 0.1 || n.bend || n.art === 'slide' || n.slideIn || n.slideOut) return true;
+        const peak = (v: Float32Array) => Math.max(...v.subarray(frame(n.t), frame(n.t + n.d)));
+        return n.p >= lowest && peak(tr.bright) >= peak(tr.energy) - 15;
+      });
+    }
     refineArticulation(seg.notes, seg.evidence);
     if (part === 'bass') {
       // no whammy bar on a bass: a long fall is a slide down
@@ -133,6 +153,7 @@ export function transcribe(input: TranscribeInput, progress: ProgressFn = () => 
 
   let strums: Transcription['strums'];
   if (part === 'rhythm') {
+    checkHeldGrip(xLow, ANALYSIS_SR, chords, tuningById(settings.tuning));
     progress('Finding the strums', 0.94);
     strums = detectStrums(x0, ANALYSIS_SR, chords, strumCandidates(fd.fluxMid, hop, t0));
   }

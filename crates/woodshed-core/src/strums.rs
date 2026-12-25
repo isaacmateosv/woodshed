@@ -125,17 +125,69 @@ pub fn score_strums(x: &[f32], sr: f64, chords: &[Chord], cands: &[Candidate]) -
         .collect()
 }
 
+/// On a lone ringing chord the usual flux reference can be the noise floor.
+/// Look for an actual increase in high-frequency energy, but only gate sparse
+/// recordings where nearly all candidates lack a fresh attack.
+fn gate_resonance(x: &[f32], sr: f64, hits: &mut Vec<&ScoredCandidate>) {
+    if hits.len() < 8 {
+        return;
+    }
+    let power = |a: usize, b: usize| {
+        let v = &x[a..b];
+        v.windows(2).map(|w| ((w[1] - w[0]) as f64).powi(2)).sum::<f64>() / v.len().max(1) as f64
+    };
+    let attacks: Vec<_> = hits
+        .iter()
+        .map(|h| {
+            let at = ((h.t * sr) as usize).min(x.len());
+            let before = power(at.saturating_sub((0.07 * sr) as usize), at);
+            let after = power(at, (at + (0.12 * sr) as usize).min(x.len()));
+            (after, after > 1.6 * before)
+        })
+        .collect();
+    if attacks.iter().filter(|a| a.1).count() * 5 > hits.len() {
+        return;
+    }
+    let mut levels: Vec<_> = attacks.iter().map(|a| a.0).collect();
+    levels.sort_by(f64::total_cmp);
+    let peak = levels[levels.len() - 1];
+    if peak < 32.0 * levels[levels.len() / 2] {
+        return;
+    }
+    // Allow a much softer second stroke, down to 1/100 of the peak power.
+    let mut it = attacks.into_iter();
+    hits.retain(|_| {
+        let (level, rising) = it.next().unwrap();
+        rising && level >= 0.01 * peak
+    });
+}
+
 /// Strums: candidates with tonal evidence, strength relative to the track's strong attacks.
 pub fn detect_strums(x: &[f32], sr: f64, chords: &[Chord], cands: &[Candidate]) -> Vec<StrumHit> {
     let scored = score_strums(x, sr, chords, cands);
     let mut tonals: Vec<f64> = scored.iter().map(|s| s.tonal).filter(|v| *v > 0.0).collect();
     tonals.sort_by(cmp_f64);
     let tref = if tonals.is_empty() { 1.0 } else { tonals[(tonals.len() as f64 * 0.9).floor() as usize] };
-    let kept: Vec<&ScoredCandidate> = scored.iter().filter(|s| s.tonal >= 0.25 * tref).collect();
+    let mut kept: Vec<&ScoredCandidate> = scored.iter().filter(|s| s.tonal >= 0.25 * tref).collect();
+    gate_resonance(x, sr, &mut kept);
     let strength = |s: &ScoredCandidate| s.v * (s.tonal / (0.5 * tref)).min(1.0);
     let mut vals: Vec<f64> = kept.iter().map(|s| strength(s)).collect();
     vals.sort_by(cmp_f64);
     let reference = if vals.is_empty() { 1.0 } else { vals[(vals.len() as f64 * 0.9).floor() as usize] };
     let reference = if reference == 0.0 { 1.0 } else { reference };
     kept.iter().map(|s| StrumHit { t: fixed(s.t, 3), a: fixed((strength(s) / reference).min(1.0), 2) }).collect()
+}
+
+#[test]
+fn a_long_resonance_does_not_strum_itself_or_mask_a_quieter_stroke() {
+    let candidates: Vec<_> = (1..=12).map(|i| ScoredCandidate { t: i as f64 / 4.0, v: 1.0, tonal: 1.0, ratio: 1.0 }).collect();
+    let mut hits: Vec<_> = candidates.iter().collect();
+    let mut samples = vec![0.0; 3500];
+    for (start, level) in [(500, 1.0), (2000, 0.15)] {
+        for (i, v) in samples[start..start + 100].iter_mut().enumerate() {
+            *v = if i % 2 == 0 { level } else { -level };
+        }
+    }
+    gate_resonance(&samples, 1000.0, &mut hits);
+    assert_eq!(hits.iter().map(|h| h.t).collect::<Vec<_>>(), [0.5, 2.0]);
 }
