@@ -109,8 +109,13 @@ fn candidates(n: &Note, t: &Tuning) -> Vec<Cand> {
 /// A transition no hand can make. Finite, so a transcription with no playable reading at all
 /// still gets the least-bad one instead of none.
 const IMPOSSIBLE: f64 = 1e4;
-/// A hammer-on, pull-off or slide that cannot be played as one where the notes have to go.
-const BROKEN_LEGATO: f64 = 8.0;
+/// Two notes heard as tied that cannot be played that way where they have to go. An amplifier
+/// smears picked notes together, so this is weak evidence: cheaper than moving the hand.
+const BROKEN_LEGATO: f64 = 0.6;
+/// The same for a glide, which was measured, and for the pull-off that has to follow a tap.
+const BROKEN_GLIDE: f64 = 2.0;
+/// Leaving a position at all, and every fret of the way.
+const MOVE: (f64, f64) = (0.7, 0.1);
 
 /// One way to play a note: the string and fret, and where the index finger sits (`p`).
 #[derive(Debug, Clone, Copy)]
@@ -200,12 +205,18 @@ pub fn assign_fingering(notes: &mut [Note], t: &Tuning) {
     let unary = |i: usize, s: &HandState| -> f64 {
         let n = &notes[i];
         let c = s.c;
-        let mut u = 0.012 * (c.f - 4).max(0) as f64 + 0.04 * (c.f - 19).max(0) as f64 + 1.5 * (c.f - comfy_top).max(0) as f64;
+        let mut u = 0.04 * (c.f - 19).max(0) as f64 + 1.5 * (c.f - comfy_top).max(0) as f64;
+        // Bass lines live in the first frets, guitar solos above them.
+        if bass {
+            u += 0.04 * (c.f - 4).max(0) as f64;
+        } else if c.f > 0 {
+            u += 0.012 * (c.f - 4).max(0) as f64 + 0.04 * (5 - c.f).max(0) as f64;
+        }
         if n.art == Articulation::Tap {
             u += 0.15 * (top_s - c.s as f64);
         }
         if c.f == 0 {
-            u += if near_bend[i] { 0.30 } else { 0.15 };
+            u += if near_bend[i] { 0.45 } else { 0.3 };
         }
         if c.harm {
             u += 0.3;
@@ -254,7 +265,13 @@ pub fn assign_fingering(notes: &mut [Note], t: &Tuning) {
         }
         let connected = legato_holds(a, sa, b, sb);
         let slide = connected && b.art == Articulation::Slide;
-        let mut cost = if connected { 0.0 } else { BROKEN_LEGATO };
+        let mut cost = if connected {
+            0.0
+        } else if b.art == Articulation::Slide || a.art == Articulation::Tap {
+            BROKEN_GLIDE
+        } else {
+            BROKEN_LEGATO
+        };
         if b.art == Articulation::Tap || a.art == Articulation::Tap {
             if ds > 0.0 {
                 cost += 0.5;
@@ -294,7 +311,7 @@ pub fn assign_fingering(notes: &mut [Note], t: &Tuning) {
             if !slide && ioi < shift_time(shift.max(need)) {
                 return cost + IMPOSSIBLE;
             }
-            let mut mv = 0.25 + 0.1 * shift as f64;
+            let mut mv = MOVE.0 + MOVE.1 * shift as f64;
             if slide {
                 mv *= 0.3;
             } else if rest > 0.25 {

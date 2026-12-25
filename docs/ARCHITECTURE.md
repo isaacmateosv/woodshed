@@ -138,6 +138,21 @@ wide gap between ring and little fingers, and leaving support behind bends.
   string silent where a full barre would require one finger at two frets. The low strings
   still work together for one-finger drop power chords.
 
+**Where the costs come from.** A pitch alone does not say which string was played, so the costs
+that decide it were set on recordings where the string is known: GuitarSet, Guitar-TECHS and
+EGSet12 for guitar, IDMT-SMT-Bass-Single-Track for bass. Three things came out of it:
+
+- Leaving a position costs 0.7 plus 0.1 per fret, more than a string crossing or a doubtful tie.
+- A hammer-on or pull-off that cannot be played as one costs 0.6. Through an amplifier picked
+  notes often sound tied, so this is weak evidence. At 8.0 the hand leapt across the neck to
+  save ties nobody had played. A measured glide, or the pull-off after a tap, costs 2.0.
+- Guitar solos live above the first frets and rarely use open strings. Bass lines live in the
+  first four frets. Each instrument pays 0.04 per fret for leaving its home.
+
+The [audit](fingering-audit.md#against-the-strings-real-players-used) has the results. After a
+change here, run `node tools/golden.ts ../testdata lessons` in `web/`: the web engine rebuilds
+the golden lessons and the Rust engine has to agree with them.
+
 The estimates describe a typical reach. If every path conflicts with a constraint the search
 can still return the least costly path. `fingering_problems` checks the result independently.
 `tests/playable.rs` exercises the example lessons, specific transitions and 1,800 random

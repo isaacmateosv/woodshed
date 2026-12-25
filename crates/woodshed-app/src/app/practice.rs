@@ -441,8 +441,14 @@ impl App {
                 } else {
                     theme::tag(ui, key);
                 }
-                // the usual tuning goes without saying
-                if !matches!(tuning, "Standard E" | "Bass, standard E") {
+                if self.track.as_ref().is_some_and(|t| t.example.is_none()) {
+                    let picked = ui.add_enabled_ui(!self.busy(), |ui| {
+                        let help = "How the instrument on this recording is tuned. Press it if the tab looks awkward to play.";
+                        theme::tag_menu(ui, tuning, help, |ui| self.tuning_menu(ui))
+                    });
+                    asked.tuning = picked.inner;
+                } else if !matches!(tuning, "Standard E" | "Bass, standard E") {
+                    // an example never changes its tuning, and the usual one goes without saying
                     theme::tag(ui, tuning);
                 }
                 if low {
@@ -459,7 +465,34 @@ impl App {
         ui.add_space(8.0);
     }
 
-    /// One line each: two guitars to choose from, and a bass read from the full mix.
+    /// Something is being worked out that a change of tuning would pull the ground from under.
+    fn busy(&self) -> bool {
+        self.loading
+            || self.input.is_some()
+            || self.scoring
+            || self.calib.is_some()
+            || matches!(self.sep, Sep::Running(..) | Sep::Installing(..))
+            || self.parts.iter().any(|p| matches!(p, PartState::Running(..)))
+    }
+
+    /// The tunings of the instrument on show; gives the one picked.
+    fn tuning_menu(&self, ui: &mut Ui) -> Option<String> {
+        use woodshed_core::fretboard::{is_bass, tunings};
+        let bass = self.part == Part::Bass;
+        let now = if bass { &self.bass_tuning } else { &self.guitar_tuning };
+        ui.set_min_width(200.0);
+        ui.label(theme::meta(if bass { "Bass on this track" } else { "Lead and rhythm on this track" }));
+        let mut picked = None;
+        for t in tunings().into_iter().filter(|t| is_bass(t) == bass) {
+            if ui.selectable_label(t.id == *now, t.name).clicked() {
+                picked = (t.id != *now).then_some(t.id);
+                ui.close();
+            }
+        }
+        picked
+    }
+
+    /// One line each: two guitars to choose from, and a part read from the full mix.
     fn notices(&self, ui: &mut Ui, tr: &Transcription, asked: &mut Asked) {
         if self.part == Part::Lead
             && !self.voices.is_empty()
@@ -470,7 +503,7 @@ impl App {
         }
         if self.part == Part::Lead && self.stems.is_some() && !tr.settings.stem && self.track.as_ref().is_some_and(|t| t.example.is_none())
         {
-            ui.label(RichText::new("Lead read from the original mix. The separated guitar lost too much of the line.").color(WARN));
+            ui.label(RichText::new("Read from the full mix: the separated guitar was too quiet to follow.").color(WARN));
             ui.add_space(8.0);
         }
         if self.part == Part::Bass && !tr.settings.stem && self.track.as_ref().is_some_and(|t| t.example.is_none()) {
@@ -508,30 +541,6 @@ impl App {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             ui.menu_button("Show ▾", |ui| {
                 ui.set_min_width(230.0);
-                if self.track.as_ref().is_some_and(|t| t.example.is_none()) {
-                    let busy = self.loading
-                        || self.input.is_some()
-                        || self.scoring
-                        || self.calib.is_some()
-                        || matches!(self.sep, Sep::Running(..) | Sep::Installing(..))
-                        || self.parts.iter().any(|p| matches!(p, PartState::Running(..)));
-                    let bass = self.part == Part::Bass;
-                    let selected = if bass { &self.bass_tuning } else { &self.guitar_tuning };
-                    ui.add_enabled_ui(!busy, |ui| {
-                        ui.menu_button("Tuning", |ui| {
-                            use woodshed_core::fretboard::{is_bass, tunings};
-                            ui.label(theme::meta(if bass { "Bass on this track" } else { "Lead and rhythm on this track" }));
-                            for t in tunings().into_iter().filter(|t| is_bass(t) == bass) {
-                                let current = *selected == t.id;
-                                if ui.selectable_label(current, t.name).clicked() && !current {
-                                    asked.tuning = Some(t.id);
-                                    ui.close();
-                                }
-                            }
-                        });
-                    });
-                    ui.separator();
-                }
                 theme::check(ui, &mut new.hand, "The hand").on_hover_text("Where it sits, and which finger plays each note (F)");
                 ui.add_enabled_ui(new.hand, |ui| {
                     theme::setting(ui, 40.0, "Solid", |ui| ui.add(level(&mut new.solid, 0.2..=1.0)))

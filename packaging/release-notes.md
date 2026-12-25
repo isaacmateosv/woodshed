@@ -3,8 +3,9 @@
 ## What's new in this version
 
 - **Follow the fingers.** Choose **Show → Fretting fingers** to see which finger to use. The tab and moving hand share one fingering plan. Slides keep the same finger, pull-offs prepare the next note and nearby fingers help with bends when free.
-- **Match the recording's tuning.** Open a track and choose **Show → Tuning**. Lead and rhythm share the guitar setting. Bass has its own setting. Opening another recording restores standard tuning.
-- **Fewer unnecessary moves.** The listener checks brief pitch reversals, ringing chords and weak fragments at the edges of a held grip. The chord diagrams also cover dropped tunings and seven-string shapes more reliably.
+- **Notes where players play them.** The same note can be played in several places on the neck. Woodshed now chooses the way players do, checked on 221 guitar and bass recordings in which the string of every note is known. Of 100 notes in a bass line, 87 now sit on the string the player used (79 before). In a clean guitar solo it is 63 (53 before), and through an amplifier 51 to 53 (46 before). Bass lines stay in the first frets, and the hand no longer leaps across the neck because two notes ran into each other.
+- **Match the recording's tuning.** On your own track, press the tuning next to the key (**Standard E ▾**). Lead and rhythm share the guitar tuning, the bass has its own. Woodshed then works the song out again. Opening another recording goes back to standard tuning.
+- **Cleaner listening.** The listener checks brief pitch reversals, ringing chords and weak fragments at the edges of a held grip. The chord diagrams also cover dropped tunings and seven-string shapes more reliably.
 - **Check weak guitar stems.** If separation loses much of the lead, automatic analysis can use the original mix and tells you when it does. The separated tracks remain available in the mixer.
 - **Compare a lesson with video.** The command-line benchmark can now score string, fret and finger at selected times using a local `NAME.frames.json` file. Omit any finger you cannot see. The score shows a dash when no fingers were labelled. Woodshed still infers hand positions from audio. Different ways to play the same pitch can sound alike.
 

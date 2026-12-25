@@ -33,6 +33,42 @@ note at its onset, quarter point and midpoint found two missed contacts on the s
 in v0.1.7, at 4.846 and 4.892 s. The revision missed none. Each check requires the assigned
 tip to press the sounding string fully, within 0.001 fret of the string model.
 
+## Against the strings real players used
+
+The example above is synthetic and was used during development. These recordings were not made
+for Woodshed, and each comes with the string of every note. The table shows how often a note
+heard at the right pitch sits on the string that was really played. Both versions get the same
+notes: either the data set's own ("as played") or the ones Woodshed 0.1.8 hears in the audio.
+
+| Recordings | Pieces | v0.1.7 | 0.1.8 |
+|---|---:|---:|---:|
+| Acoustic solos ([GuitarSet](https://zenodo.org/records/3371780), 6 players), as played | 180 | 54.4% | 65.3% |
+| The same, heard clean | 180 | 52.8% | 63.1% |
+| The same, heard through a simulated amplifier | 180 | 45.8% | 50.8% |
+| Electric guitar ([Guitar-TECHS](https://zenodo.org/records/14963133), player 3, mostly chords), as played | 12 | 53.0% | 54.2% |
+| The same, heard from the amplifier's microphone | 12 | 46.3% | 53.2% |
+| Electric guitar ([EGSet12](https://zenodo.org/records/11406378)), as played | 12 | 68.5% | 68.5% |
+| The same, heard from the amplifier's microphone | 12 | 46.2% | 51.5% |
+| Bass lines ([IDMT-SMT-Bass-Single-Track](https://zenodo.org/records/7544099)), as played | 17 | 85.6% | 91.2% |
+| The same, heard | 17 | 78.9% | 87.0% |
+
+Fingerings the independent check calls impossible fell from 14.1 to 0.2 per 100 notes on the
+simulated amplifier, from 7.5 and 5.1 to 0 on the real ones, and from 4.4 to 0.7 on bass. The
+hand changes position less often in every row, for example 6.6 → 5.6 and 7.4 → 5.3 times per
+100 notes through the real amplifiers. That is not a goal in itself: the players moved more
+often than either version shows.
+
+**How far to trust this.** The costs were first fitted on five GuitarSet players and judged on
+the sixth, each in turn. On players it had not seen, the fit reached 63.0%, 61.6% and 52.0% in
+the first three rows. The final round numbers were then chosen with all the recordings in view,
+so the table itself is not a blind test. Player by player on the written notes, five of the six
+improve and one, who plays closer to the nut, goes from 71.7% to 64.3%. Bass rests on one
+player. Of all 588 guitar results, 367 are better than before, 23 the same and 198 worse. The
+sound alone cannot settle it, which is why a fingering here is a suggestion.
+
+The data sets were used for measuring only. Nothing from them is part of Woodshed. The first
+three are CC BY 4.0, the bass lines CC BY-NC-ND 4.0.
+
 ## What changed under the fingers
 
 | Moment in the WAV | v0.1.7 | Revised |
@@ -71,6 +107,8 @@ menu's half-time option if the click is twice as fast. If the optional model can
 the CLI now reports the error and continues with built-in tracking.
 
 ## Real performance checks
+
+These observations were made before the costs above were set, and have not been repeated since.
 
 All comparisons use the same audio for both versions. The baseline is the release
 source at `1589e16`. The candidate is 0.1.8. For lead, we ran transcription, lesson

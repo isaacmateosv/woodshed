@@ -126,6 +126,45 @@ fn nothing_goes_past_the_last_fret() {
     assert!(a.problems.is_empty(), "{:?}", a.problems);
 }
 
+#[test]
+fn a_doubtful_tie_does_not_throw_the_hand_across_the_neck() {
+    // The A minor box, up and down. Through an amplifier every note can sound tied to the one
+    // before, and where that cannot be played it was picked: the hand has no reason to leave.
+    use Articulation::*;
+    let box5 = [57, 60, 62, 64, 67, 69, 67, 64, 62, 60, 57];
+    let mut notes: Vec<Note> = (box5.iter().enumerate())
+        .map(|(i, &p)| {
+            note(
+                i as f64 * 0.15,
+                0.14,
+                p,
+                if i == 0 {
+                    Pick
+                } else if i < 6 {
+                    Hammer
+                } else {
+                    Pull
+                },
+            )
+        })
+        .collect();
+    let a = refinger(&mut notes, "std");
+    assert!(a.problems.is_empty(), "{:?}", a.problems);
+    let placed: Vec<_> = notes.iter().map(|n| (n.string, n.fret, n.hand)).collect();
+    assert!(notes.iter().all(|n| n.hand.is_some() && n.hand == notes[0].hand), "{placed:?}");
+}
+
+#[test]
+fn a_bass_line_stays_in_the_first_frets() {
+    // eighths on C, up to G and back down: every bass player starts this at the third fret
+    let ps = [36, 36, 36, 36, 43, 43, 41, 40];
+    let mut notes: Vec<Note> = ps.iter().enumerate().map(|(i, &p)| note(i as f64 * 0.25, 0.23, p, Articulation::Pick)).collect();
+    let a = refinger(&mut notes, "bass");
+    assert!(a.problems.is_empty(), "{:?}", a.problems);
+    assert_eq!((notes[0].string, notes[0].fret), (Some(1), Some(3)));
+    assert!(notes.iter().all(|n| n.fret <= Some(5)), "{:?}", notes.iter().map(|n| (n.string, n.fret)).collect::<Vec<_>>());
+}
+
 /// The hand positions that come with a fingering: every fretted note within reach of its own.
 fn hand_reaches(notes: &[Note], tuning: &str) {
     let bass = is_bass(&tuning_by_id(tuning));

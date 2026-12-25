@@ -70,6 +70,18 @@ test('a supported whole-step bend moves with the tuning', () => {
   }
 });
 
+test('a doubtful tie does not move the hand, and a bass line stays in the first frets', () => {
+  const line = (ps: number[], step: number, art: (i: number) => Note['art']): Note[] =>
+    ps.map((p, i) => ({ id: `n${i}`, t: i * step, d: step * 0.95, p, vel: 0.8, conf: 1, art: art(i) }));
+  const box = line([57, 60, 62, 64, 67, 69, 67, 64, 62, 60, 57], 0.15, i => (!i ? 'pick' : i < 6 ? 'hammer' : 'pull'));
+  assignFingering(box, TUNINGS.find(t => t.id === 'std')!);
+  assert.ok(box.every(n => n.hand && n.hand === box[0].hand));
+  const bass = line([36, 36, 36, 36, 43, 43, 41, 40], 0.25, () => 'pick');
+  assignFingering(bass, TUNINGS.find(t => t.id === 'bass')!);
+  assert.deepEqual([bass[0].str, bass[0].fret], [1, 3]);
+  assert.ok(bass.every(n => n.fret! <= 5));
+});
+
 test('a sustained third resolves an uncertain power chord while edits survive', () => {
   const tuning = TUNINGS.find(t => t.id === 'std')!;
   for (const [third, locked, expected] of [[0, false, '5'], [369.99, false, 'maj'], [349.23, false, 'min'], [369.99, true, '5']] as const) {

@@ -111,7 +111,7 @@
         "tonic": 7
       }
     ],
-    "confidence": 1.0,
+    "confidence": 1,
     "flats": false,
     "home": {
       "coverage": 0.943,
@@ -125,16 +125,16 @@
     },
     "pcWeights": [
       0.2289,
-      0.0,
+      0,
       0.0628,
-      0.0,
+      0,
       0.0922,
       0.1323,
       0.0228,
       0.2192,
       0.0346,
       0.1781,
-      0.0,
+      0,
       0.0293
     ],
     "quality": "major",
@@ -182,9 +182,9 @@
       "w": 0.5515195011337868
     },
     {
-      "fret": 0,
-      "str": 3,
-      "w": 1.1609977324263039
+      "fret": 5,
+      "str": 2,
+      "w": 2.316190476190477
     },
     {
       "fret": 5,
@@ -204,12 +204,7 @@
     {
       "fret": 5,
       "str": 1,
-      "w": 1.1668027210884353
-    },
-    {
-      "fret": 5,
-      "str": 2,
-      "w": 1.1551927437641734
+      "w": 0.8649433106575963
     },
     {
       "fret": 4,
@@ -220,6 +215,11 @@
       "fret": 5,
       "str": 0,
       "w": 0.5822
+    },
+    {
+      "fret": 0,
+      "str": 2,
+      "w": 0.301859410430839
     }
   ],
   "overview": [
@@ -529,7 +529,7 @@
         "8"
       ],
       "scale": {
-        "coverage": 1.0,
+        "coverage": 1,
         "id": "ionian",
         "name": "major scale (Ionian)",
         "outside": [],
@@ -665,7 +665,7 @@
         {
           "kind": "shape",
           "label": "Hand map",
-          "text": "3 hand positions: frets 2–3, then frets 3–5, then frets 1–2. First note: G string, fret 0."
+          "text": "3 hand positions: frets 2–5, then frets 3–5, then frets 1–2. First note: D string, fret 5."
         },
         {
           "kind": "interval",
@@ -977,7 +977,7 @@
         {
           "kind": "shape",
           "label": "Hand map",
-          "text": "3 hand positions: frets 1–3, then frets 2–5, then frets 3–5. First note: D string, fret 2."
+          "text": "2 hand positions: frets 1–3, then frets 2–5. First note: D string, fret 2."
         },
         {
           "kind": "interval",

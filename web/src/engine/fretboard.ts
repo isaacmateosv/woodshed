@@ -94,9 +94,12 @@ export function assignFingering(notes: Note[], t: Tuning): void {
     .some(b => b.bend && b.t - (n.t + n.d) < 0.75 && n.t - (b.t + b.d) < 0.75));
   const unary = (i: number, c: State) => {
     const n = notes[i];
-    let u = 0.012 * Math.max(0, c.f - 4) + 0.04 * Math.max(0, c.f - 19) + 1.5 * Math.max(0, c.f - (bass ? 21 : 22));
+    let u = 0.04 * Math.max(0, c.f - 19) + 1.5 * Math.max(0, c.f - (bass ? 21 : 22));
+    // Bass lines live in the first frets, guitar solos above them.
+    if (bass) u += 0.04 * Math.max(0, c.f - 4);
+    else if (c.f) u += 0.012 * Math.max(0, c.f - 4) + 0.04 * Math.max(0, 5 - c.f);
     if (n.art === 'tap') u += 0.15 * (t.strings.length - 1 - c.s);
-    if (!c.f) u += nearBend[i] ? 0.30 : 0.15;
+    if (!c.f) u += nearBend[i] ? 0.45 : 0.3;
     if (c.harm) u += 0.3;
     if (c.finger) {
       if (nearBend[i] && c.finger === 4 && !n.locked) u += 0.22;
@@ -119,7 +122,8 @@ export function assignFingering(notes: Note[], t: Tuning): void {
       return strings;
     }
     const connected = holds(a, x, b, y), slide = connected && b.art === 'slide';
-    let cost = connected ? 0 : 8;
+    // A broken tie is weak evidence, a glide or the pull-off after a tap is not.
+    let cost = connected ? 0 : b.art === 'slide' || a.art === 'tap' ? 2 : 0.6;
     cost += b.art === 'tap' || a.art === 'tap' ? (ds ? 0.5 : 0) : strings;
     if (x.finger && y.finger && rest < 0.15 && !slide) {
       if (!ds && x.f === y.f && x.harm === y.harm) {
@@ -134,7 +138,7 @@ export function assignFingering(notes: Note[], t: Tuning): void {
     if (shift) {
       const need = x.finger && y.finger ? Math.abs(x.f - y.f) - reach(Math.min(x.f, y.f), bass) : 0;
       if (!slide && ioi < shiftTime(Math.max(shift, need))) return cost + impossible;
-      let move = 0.25 + 0.1 * shift;
+      let move = 0.7 + 0.1 * shift;
       if (slide) move *= 0.3;
       else if (rest > 0.25) move *= 0.15;
       else if (x.finger) move += 0.65 * Math.max(0, Math.min(1, (shiftTime(shift) - Math.max(0, rest)) / ioi));

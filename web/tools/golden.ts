@@ -1,8 +1,12 @@
 // Golden files for the Rust port's parity tests. Renders the three built-in example tracks,
 // quantises them to 16-bit WAV (exactly what the Rust tests read back), and stores this engine's
 // transcription and lesson of each, plus the lessons of the composed example transcriptions.
-// Usage (from web/): node tools/golden.ts ../testdata
-import { mkdirSync, writeFileSync } from 'node:fs';
+// Usage (from web/): node tools/golden.ts ../testdata [lessons]
+// "lessons" keeps every stored transcription and only teaches them again. Use it after a change
+// to the fingering or the lessons: the Rust engine hears the example bass better than this one,
+// so its transcription of that track is the one on file.
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { isDeepStrictEqual } from 'node:util';
 import { exampleAudio, exampleTranscription } from '../src/app/examples.ts';
 import { ANALYSIS_SR, transcribe } from '../src/engine/transcribe.ts';
 import { buildLesson } from '../src/engine/lesson.ts';
@@ -23,7 +27,22 @@ function wav16(q: Int16Array, sr: number): Buffer {
 }
 const lessonOf = (tr: Transcription) => (tr.settings.part === 'rhythm' ? buildChordLesson(structuredClone(tr)) : buildLesson(structuredClone(tr)));
 
-for (const part of ['lead', 'rhythm', 'bass'] as Part[]) {
+const parts: Part[] = ['lead', 'rhythm', 'bass'];
+if (process.argv[3] === 'lessons') {
+  for (const name of parts.flatMap(p => [p, `${p}.example`])) {
+    const tr: Transcription = JSON.parse(readFileSync(`${dir}/golden/${name}.transcription.json`, 'utf8'));
+    const file = `${dir}/golden/${name}.lesson.json`;
+    const lesson = JSON.parse(JSON.stringify(lessonOf(tr)));
+    if (isDeepStrictEqual(lesson, JSON.parse(readFileSync(file, 'utf8')))) continue;
+    // sorted keys, one value per line: the diff shows what the lesson says differently
+    const sorted = (_: string, v: unknown) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1))) : v);
+    writeFileSync(file, JSON.stringify(lesson, sorted, 2));
+    console.log(name, 'lesson changed');
+  }
+  process.exit();
+}
+
+for (const part of parts) {
   const audio = exampleAudio(part, ANALYSIS_SR);
   let pk = 0;
   for (const v of audio) pk = Math.max(pk, Math.abs(v));

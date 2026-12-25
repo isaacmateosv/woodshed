@@ -72,7 +72,7 @@ cargo run -p woodshed-app --release                  # or: … --release -- song
 
 Start with a built-in example, or open your own track (Ctrl+O, or drop it on the window). Pick Lead, Rhythm or Bass (keys 1, 2, 3). Space plays the phrase; ← and → move between phrases; − and + change the speed. *Play along and score* (R) counts you in and listens. Plug your guitar in through an audio interface, or use a microphone with headphones on. Press Measure in Settings once to take your sound card's delay out of the timing, then press ? to see all the shortcuts.
 
-On an imported track, use **Show → Tuning** to match the recording. Lead and rhythm share the guitar tuning. Bass has its own setting. Changing it runs the analysis again, and opening another track restores the defaults.
+On an imported track, press the tuning next to the key (**Standard E ▾**) to match the recording. Lead and rhythm share the guitar tuning. Bass has its own setting. Changing it runs the analysis again, and opening another track restores the defaults.
 
 For lead or bass, choose **Show → Fretting fingers** above the neck. Numbers 1 through 4 run from index to little finger. A 0 means an open string and T means a tap with the picking hand. Slow a phrase down to see how the fingers prepare for the next note. Several strings can produce the same pitch, so the fingering is a suggestion. See the [comparison with v0.1.7](docs/fingering-audit.md).
 

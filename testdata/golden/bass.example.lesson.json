@@ -4,43 +4,43 @@
     "beats": [
       -0.2,
       0.4,
-      1.0,
+      1,
       1.6,
       2.2,
       2.8,
       3.4,
-      4.0,
+      4,
       4.6,
       5.2,
       5.8,
       6.4,
-      7.0,
+      7,
       7.6,
       8.2,
       8.8,
       9.4,
-      10.0,
+      10,
       10.6,
       11.2,
       11.8,
       12.4,
-      13.0,
+      13,
       13.6,
       14.2,
       14.8,
       15.4,
-      16.0,
+      16,
       16.6,
       17.2,
       17.8,
       18.4,
-      19.0,
+      19,
       19.6,
       20.2
     ],
     "beatsPerBar": 4,
-    "bpm": 100.0,
-    "confidence": 1.0,
+    "bpm": 100,
+    "confidence": 1,
     "downbeat": 1
   },
   "groove": {
@@ -83,7 +83,7 @@
       "♭5": 0.08,
       "♭9": 0.04
     },
-    "rootOnChange": 1.0,
+    "rootOnChange": 1,
     "text": [
       "Groove: The L-shape with approach notes, root, fifth and octave: one hand shape that fits every chord.",
       "Lands the root on 7 of 7 chord changes (100%): the bass is telling everyone where the harmony is.",
@@ -110,7 +110,7 @@
         "tonic": 7
       }
     ],
-    "confidence": 1.0,
+    "confidence": 1,
     "flats": false,
     "home": {
       "coverage": 0.933,
@@ -124,16 +124,16 @@
     },
     "pcWeights": [
       0.2053,
-      0.0,
+      0,
       0.0587,
-      0.0,
+      0,
       0.088,
       0.1818,
       0.0293,
       0.2229,
       0.0381,
       0.1466,
-      0.0,
+      0,
       0.0293
     ],
     "quality": "major",
@@ -143,7 +143,7 @@
     {
       "fret": 0,
       "str": 1,
-      "w": 1.08
+      "w": 1.62
     },
     {
       "fret": 2,
@@ -201,14 +201,9 @@
       "w": 1.62
     },
     {
-      "fret": 5,
-      "str": 1,
-      "w": 1.08
-    },
-    {
-      "fret": 5,
+      "fret": 0,
       "str": 2,
-      "w": 1.08
+      "w": 0.81
     },
     {
       "fret": 4,
@@ -217,8 +212,13 @@
     },
     {
       "fret": 5,
-      "str": 0,
-      "w": 0.54
+      "str": 2,
+      "w": 1.08
+    },
+    {
+      "fret": 5,
+      "str": 1,
+      "w": 0.27
     }
   ],
   "overview": [
@@ -256,7 +256,7 @@
           "to": 10
         }
       ],
-      "conf": 1.0,
+      "conf": 1,
       "degrees": [
         "6",
         "6",
@@ -439,7 +439,7 @@
         "8"
       ],
       "scale": {
-        "coverage": 1.0,
+        "coverage": 1,
         "id": "ionian",
         "name": "major scale (Ionian)",
         "outside": [],
@@ -494,7 +494,7 @@
           "to": 12
         }
       ],
-      "conf": 1.0,
+      "conf": 1,
       "degrees": [
         "1",
         "7",
@@ -564,7 +564,7 @@
         {
           "kind": "shape",
           "label": "Hand map",
-          "text": "2 hand positions: frets 2–5, then frets 3–5. First note: A string, fret 3."
+          "text": "One hand position: index finger at fret 1, reaching up to 5. First note: A string, fret 3."
         },
         {
           "kind": "interval",
@@ -758,7 +758,7 @@
           "to": 12
         }
       ],
-      "conf": 1.0,
+      "conf": 1,
       "degrees": [
         "2",
         "♭6",
@@ -806,7 +806,7 @@
         "The note that rings longest is 6 (A): the Dorian or major-6th brightness.",
         "36% of the moves are steps (2 frets or less). The widest move is an octave down.",
         "Rhythm: mostly 8th notes, starting right on the beat.",
-        "Position: frets 1–5 on the G, D, A and E strings.",
+        "Position: frets 1–4 on the G, D, A and E strings.",
         "Shares a run of notes with phrase 1, so learning one helps with the other."
       ],
       "mnemonics": [
@@ -828,7 +828,7 @@
         {
           "kind": "shape",
           "label": "Hand map",
-          "text": "2 hand positions: frets 3–5, then frets 1–3. First note: A string, fret 5."
+          "text": "One hand position: index finger at fret 1, reaching up to 4. First note: D string, fret 0."
         },
         {
           "kind": "interval",
@@ -867,7 +867,7 @@
         33
       ],
       "position": {
-        "hi": 5,
+        "hi": 4,
         "lo": 1
       },
       "rhythm": [
@@ -1018,7 +1018,7 @@
           "to": 14
         }
       ],
-      "conf": 1.0,
+      "conf": 1,
       "degrees": [
         "1",
         "7",
@@ -1094,7 +1094,7 @@
         {
           "kind": "shape",
           "label": "Hand map",
-          "text": "2 hand positions: frets 2–5, then frets 3–5. First note: A string, fret 3."
+          "text": "One hand position: index finger at fret 2, reaching up to 5. First note: A string, fret 3."
         },
         {
           "kind": "interval",
