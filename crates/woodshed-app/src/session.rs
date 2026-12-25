@@ -16,6 +16,7 @@ use woodshed_core::rhythm::beat_position;
 use woodshed_core::score::{Score, TakeSetup, score_take, transcribe_take};
 use woodshed_core::strumsynth::{StrumDir, StrumEvent, StrumRenderOptions, render_strums};
 use woodshed_core::synth::{RenderOptions, render_notes};
+use woodshed_core::theory::Quality;
 use woodshed_core::transcribe::{ANALYSIS_SR, TranscribeInput, transcribe_with};
 use woodshed_core::types::{ChannelMode, Instrument, Overrides, Part, Settings, Transcription};
 use woodshed_stems::{BEATS, BeatThis, Credit, HTDEMUCS, ModelStore, Pinned, RuntimeSpec, credits, runtime_for_host};
@@ -66,6 +67,13 @@ impl Study {
     pub fn tr(&self) -> &Transcription {
         match self {
             Study::Line { tr, .. } | Study::Chords { tr, .. } => tr,
+        }
+    }
+    /// The key its notes and chords are spelled in.
+    pub fn key(&self) -> (usize, Quality) {
+        match self {
+            Study::Line { lesson, .. } => (lesson.key.tonic, lesson.key.quality),
+            Study::Chords { lesson, .. } => (lesson.key.tonic, lesson.key.quality),
         }
     }
 }

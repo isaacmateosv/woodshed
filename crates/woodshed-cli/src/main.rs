@@ -449,7 +449,9 @@ fn run(cli: Cli) -> Result<()> {
             let x = analysis_samples(&a, ChannelMode::Mix, 0.0, 0.0, ANALYSIS_SR);
             eprintln!("Listening to the take ({:.1} s)…", x.len() as f64 / ANALYSIS_SR);
             let played = transcribe_take(&x, &tr);
-            let setup = TakeSetup { take_start: at, from, to, latency: latency / 1000.0, speed: speed / 100.0 };
+            let key = build_chord_lesson(&tr, &Overrides::default()).key;
+            let key = Some((key.tonic, key.quality));
+            let setup = TakeSetup { take_start: at, from, to, latency: latency / 1000.0, speed: speed / 100.0, key };
             let s = score_take(&tr, &played, &setup);
             if json {
                 out!("{}", serde_json::to_string_pretty(&s)?);

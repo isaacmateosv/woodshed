@@ -8,7 +8,8 @@
 //! - Content sits on cards; cards sit on the background; bars and the sidebar sit on panels.
 
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, FontFamily, FontId, Frame, Margin, Response, RichText, Sense, Stroke, Ui, epaint::text, vec2,
+    self, Align, Align2, Color32, CornerRadius, FontFamily, FontId, Frame, Layout, Margin, Response, RichText, Sense, Stroke, Ui,
+    epaint::text, vec2,
 };
 use std::sync::Arc;
 
@@ -19,6 +20,8 @@ pub const CARD: Color32 = Color32::from_rgb(0x22, 0x1e, 0x1a);
 pub const RAISED: Color32 = Color32::from_rgb(0x2e, 0x29, 0x23);
 pub const HOVER: Color32 = Color32::from_rgb(0x3a, 0x33, 0x2c);
 pub const LINE: Color32 = Color32::from_rgb(0x34, 0x2e, 0x28);
+/// The rail a slider runs on.
+pub const RAIL: Color32 = Color32::from_rgb(0x72, 0x68, 0x5b);
 pub const TEXT: Color32 = Color32::from_rgb(0xf3, 0xed, 0xe4);
 pub const TEXT2: Color32 = Color32::from_rgb(0xc4, 0xb9, 0xaa);
 pub const TEXT3: Color32 = Color32::from_rgb(0x9c, 0x91, 0x82);
@@ -60,6 +63,11 @@ pub fn install(ctx: &egui::Context) {
         s.spacing.item_spacing = vec2(8.0, 7.0);
         s.spacing.button_padding = vec2(12.0, 6.0);
         s.spacing.interact_size.y = 30.0;
+        s.spacing.icon_width = 16.0;
+        s.spacing.icon_width_inner = 9.0;
+        s.spacing.icon_spacing = 8.0;
+        s.spacing.slider_width = 130.0;
+        s.spacing.slider_rail_height = 5.0;
         s.spacing.menu_margin = Margin::same(10);
         s.spacing.window_margin = Margin::same(18);
 
@@ -162,6 +170,65 @@ pub fn tag_menu<R>(ui: &mut Ui, s: impl Into<String>, help: &str, menu: impl FnO
 
 // ------------------------------------------------------------------ controls
 
+/// A row as high as a [`group`] of chips from the start, so that what stands before one is level
+/// with it.
+pub fn row<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    let size = vec2(ui.available_width(), ui.spacing().interact_size.y + 6.0);
+    ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), add).inner
+}
+
+/// The next group in a window of settings.
+pub fn section(ui: &mut Ui, title: &str) {
+    ui.add_space(12.0);
+    ui.separator();
+    ui.add_space(4.0);
+    ui.label(h2(title));
+}
+
+/// A line of settings: the name in a column `w` wide, then the control, which a screen reader
+/// calls by that name.
+pub fn setting(ui: &mut Ui, w: f32, name: &str, control: impl FnOnce(&mut Ui) -> Response) -> Response {
+    ui.horizontal(|ui| {
+        let size = vec2(w, ui.spacing().interact_size.y);
+        let name = ui.allocate_ui_with_layout(size, Layout::left_to_right(Align::Center), |ui| {
+            ui.set_min_width(w);
+            ui.label(name)
+        });
+        ui.visuals_mut().widgets.inactive.bg_fill = RAIL;
+        control(ui).labelled_by(name.inner.id)
+    })
+    .inner
+}
+
+/// A box to tick, with an outline that shows it when it is empty too.
+pub fn check(ui: &mut Ui, on: &mut bool, s: &str) -> Response {
+    outlined(ui, *on, |ui| ui.checkbox(on, RichText::new(s).color(TEXT)))
+}
+
+/// One of several choices, of which `now` is the one that holds.
+pub fn choice<T: PartialEq>(ui: &mut Ui, now: &mut T, this: T, s: &str) -> Response {
+    outlined(ui, *now == this, |ui| ui.radio_value(now, this, RichText::new(s).color(TEXT)))
+}
+
+fn outlined(ui: &mut Ui, on: bool, add: impl FnOnce(&mut Ui) -> Response) -> Response {
+    ui.scope(|ui| {
+        let w = &mut ui.visuals_mut().widgets;
+        for (st, edge) in [(&mut w.inactive, TEXT3), (&mut w.hovered, TEXT), (&mut w.active, TEXT)] {
+            st.bg_fill = if on { ACCENT_TINT } else { TROUGH };
+            st.bg_stroke = Stroke::new(1.0, if on { ACCENT_INK } else { edge });
+            st.fg_stroke = Stroke::new(2.0, ACCENT_INK);
+        }
+        add(ui)
+    })
+    .inner
+}
+
+/// A remark on what stands above it. In a menu, where text is stretched to the full width, it
+/// keeps its words together.
+pub fn remark(ui: &mut Ui, s: impl Into<String>, col: Color32) {
+    ui.with_layout(Layout::top_down(Align::Min), |ui| ui.label(RichText::new(s).color(col)));
+}
+
 /// The main action on screen.
 pub fn primary(s: &str) -> egui::Button<'static> {
     egui::Button::new(RichText::new(s.to_string()).family(semibold()).size(14.5).color(Color32::WHITE)).fill(ACCENT).corner_radius(10)
@@ -181,32 +248,58 @@ pub fn chip(ui: &mut Ui, on: bool, s: &str) -> Response {
     ui.add(egui::Button::selectable(on, t).corner_radius(8))
 }
 
-/// The big round play button.
-pub fn play_button(ui: &mut Ui, playing: bool, enabled: bool) -> Response {
-    let d = 46.0;
-    let (rect, resp) = ui.allocate_exact_size(vec2(d, d), if enabled { Sense::click() } else { Sense::hover() });
+/// The signs on the round buttons.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Glyph {
+    Play,
+    Pause,
+    Stop,
+    Back,
+    Next,
+}
+
+/// A round button of the player: the red one is the main action on screen.
+pub fn round_button(ui: &mut Ui, glyph: Glyph, d: f32, main: bool, enabled: bool) -> Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(d, 46.0), if enabled { Sense::click() } else { Sense::hover() });
     let p = ui.painter();
     let c = rect.center();
-    let fill = if !enabled {
-        RAISED
-    } else if resp.is_pointer_button_down_on() {
-        Color32::from_rgb(0xc4, 0x3c, 0x32)
-    } else if resp.hovered() {
-        Color32::from_rgb(0xec, 0x5e, 0x52)
-    } else {
-        ACCENT
+    let fill = match (enabled, main) {
+        (false, _) => RAISED,
+        (_, true) if resp.is_pointer_button_down_on() => Color32::from_rgb(0xc4, 0x3c, 0x32),
+        (_, true) if resp.hovered() => Color32::from_rgb(0xec, 0x5e, 0x52),
+        (_, true) => ACCENT,
+        _ if resp.hovered() => HOVER,
+        _ => RAISED,
     };
     p.circle_filled(c, d / 2.0, fill);
-    let ink = if enabled { Color32::WHITE } else { TEXT3 };
-    if playing {
-        p.rect_filled(egui::Rect::from_center_size(c, vec2(14.0, 14.0)), 2.5, ink);
-    } else {
-        let s = 9.0;
-        p.add(egui::Shape::convex_polygon(
-            vec![c + vec2(-s * 0.55, -s), c + vec2(s * 0.95, 0.0), c + vec2(-s * 0.55, s)],
-            ink,
-            Stroke::NONE,
-        ));
+    let ink = match (enabled, main) {
+        (false, _) => TEXT3.gamma_multiply(0.6),
+        (_, true) => Color32::WHITE,
+        _ => TEXT,
+    };
+    // a triangle pointing right (`s` = 1) or left (-1), its middle at `x`
+    let tri = |x: f32, r: f32, s: f32| {
+        let pts = vec![c + vec2(x - 0.55 * r * s, -r), c + vec2(x + 0.95 * r * s, 0.0), c + vec2(x - 0.55 * r * s, r)];
+        p.add(egui::Shape::convex_polygon(pts, ink, Stroke::NONE));
+    };
+    let bar = |x: f32, w: f32, h: f32| {
+        p.rect_filled(egui::Rect::from_center_size(c + vec2(x, 0.0), vec2(w, h)), 1.5, ink);
+    };
+    match glyph {
+        Glyph::Play => tri(0.0, 9.0, 1.0),
+        Glyph::Pause => {
+            bar(-4.5, 4.5, 16.0);
+            bar(4.5, 4.5, 16.0);
+        }
+        Glyph::Stop => bar(0.0, 14.0, 14.0),
+        Glyph::Back => {
+            bar(-5.5, 2.5, 11.0);
+            tri(2.0, 5.5, -1.0);
+        }
+        Glyph::Next => {
+            tri(-2.0, 5.5, 1.0);
+            bar(5.5, 2.5, 11.0);
+        }
     }
     if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp }
 }
@@ -295,5 +388,13 @@ mod tests {
         }
         assert!(contrast(ACCENT_INK, ACCENT_TINT) >= 4.5);
         assert!(contrast(Color32::WHITE, ACCENT) >= 3.0, "white on red: large, bold text only");
+    }
+
+    #[test]
+    fn a_control_can_be_seen_when_it_is_off() {
+        // boxes, rings and rails stand on cards: settings, menus
+        assert!(contrast(TEXT3, CARD) >= 3.0, "the outline of an empty box");
+        assert!(contrast(ACCENT_INK, CARD) >= 3.0, "the outline of a ticked one");
+        assert!(contrast(RAIL, CARD) >= 3.0, "the rail of a slider: {}", contrast(RAIL, CARD));
     }
 }

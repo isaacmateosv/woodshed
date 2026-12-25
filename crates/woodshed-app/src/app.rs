@@ -1,12 +1,14 @@
-//! The window: pick a part, learn it phrase by phrase, loop it slower, hear it brought forward,
-//! then play along and get scored. Everything runs on this computer.
+//! The window: open a song, pick a part, play it slower from any point, repeat a phrase, hear it
+//! brought forward, then play along and get scored. Everything runs on this computer.
+//! The screen where all that happens is [`practice`].
 use crate::audio_io::{self, Input, Output};
 use crate::calib::{self, Measured};
-use crate::draw::{self, ACCENT, Dot, DotKind, GOOD, WARN};
-use crate::engine::{Cmd, PlaySpec, Source, Sources};
+use crate::draw::{self, ACCENT, GOOD, WARN};
+use crate::engine::{Cmd, PlaySpec, Source, Sources, lead_in};
 use crate::hand;
 use crate::live;
 use crate::motion;
+use crate::neck::{self, Dot, DotKind};
 use crate::session::{self, Msg, Need, PARTS, STEMS, Study, Track, Tx, Want, part_label, stem_of};
 use crate::theme;
 use crate::update::{self, Update};
@@ -21,6 +23,8 @@ use woodshed_core::beats::{Pace, paced};
 use woodshed_core::score::{Score, TakeSetup, Verdict};
 use woodshed_core::theory::{scale_by_id, spell};
 use woodshed_core::types::{Overrides, Part, Transcription};
+
+mod practice;
 
 enum PartState {
     Waiting,
@@ -64,7 +68,8 @@ impl MixMode {
             (MixMode::Original, _) => "The recording as it is.",
             (MixMode::Focus, true) => "Your part forward, the rest of the band behind it.",
             (MixMode::Focus, false) => "A synth doubles your part over the recording. Separate the stems to bring the real part forward.",
-            (MixMode::WithoutMe, _) => "Your part muted, so you play it over the band.",
+            (MixMode::WithoutMe, true) => "Your part muted, so you play it over the band.",
+            (MixMode::WithoutMe, false) => "Your part muted, so you play it over the band. Separate the stems first.",
         }
     }
     fn mix(self, part: Part, stems: bool) -> Option<Mix> {
@@ -127,6 +132,26 @@ enum Labels {
     Names,
 }
 
+/// How the neck is shown, and what is on it.
+#[derive(Clone, Copy, PartialEq)]
+struct Showing {
+    view: neck::View,
+    /// the fretting hand, and how solid it is drawn (0..1)
+    hand: bool,
+    solid: f32,
+    /// the strings move with the music
+    strings: bool,
+    /// the rest of the scale around the phrase
+    scale: bool,
+    labels: Labels,
+}
+
+impl Default for Showing {
+    fn default() -> Showing {
+        Showing { view: neck::View::Across, hand: true, solid: 0.65, strings: true, scale: false, labels: Labels::Degrees }
+    }
+}
+
 pub struct App {
     tx: Tx,
     rx: Receiver<Msg>,
@@ -159,19 +184,28 @@ pub struct App {
     heard_sides: Vec<(String, Transcription)>,
     /// the beat model is installed
     beat_ready: bool,
-    /// the song card shows its explanation (it starts open for each new track)
-    story_open: bool,
-    sel: [usize; 3],
-    whole: bool,
-    looped: bool,
+    /// the playhead (song seconds): where it is playing, or will start
+    cursor: f64,
+    /// the point last chosen: a run that ends by itself comes back here, ready to be played again
+    origin: f64,
+    /// the timeline is being held here
+    scrub: Option<f64>,
+    /// the number of the last thing the engine was asked to play, when that was, and whether it
+    /// has not been stopped since
+    run: u64,
+    asked: Instant,
+    on: bool,
+    /// the phrase (or chart line) on show: the one at the playhead
+    sel: usize,
+    /// play the phrase on show again and again, instead of going on to the end
+    repeat: bool,
     speed: f32,
     count_in: bool,
     metronome: bool,
     mix: Mix,
-    neck_view: draw::NeckView,
+    showing: Showing,
     /// left-handed: every neck view is mirrored
     lefty: bool,
-    labels: Labels,
     take: Option<Take>,
     live: VecDeque<f32>,
     live_rate: u32,
@@ -179,10 +213,6 @@ pub struct App {
     scoring: bool,
     score: Option<(Part, Score)>,
     latency_ms: f32,
-    /// strings move with the music
-    motion_on: bool,
-    /// the fretting hand on the neck
-    hand_on: bool,
     /// playing just started: bring the neck into view
     show_neck: bool,
     /// the song moved on to another phrase: bring it into view in the list
@@ -211,6 +241,12 @@ pub struct App {
     out_name: Option<String>,
     in_name: Option<String>,
 }
+
+/// A phrase is played with a breath before and after it (s).
+/// The page is not wider than this: the eye would lose the line, and the neck its proportions.
+const WIDEST: f32 = 1360.0;
+const BEFORE: f64 = 0.12;
+const AFTER: f64 = 0.3;
 
 fn idx(p: Part) -> usize {
     match p {
@@ -253,17 +289,20 @@ impl App {
             heard: [None, None, None],
             heard_sides: vec![],
             beat_ready: session::beat_ready(),
-            story_open: true,
-            sel: [0; 3],
-            whole: false,
-            looped: true,
+            cursor: 0.0,
+            origin: 0.0,
+            scrub: None,
+            run: 0,
+            asked: Instant::now(),
+            on: false,
+            sel: 0,
+            repeat: false,
             speed: 0.75,
-            count_in: true,
+            count_in: false,
             metronome: false,
             mix: Mix::ORIGINAL,
-            neck_view: draw::NeckView::Across,
+            showing: Showing::default(),
             lefty: false,
-            labels: Labels::Degrees,
             take: None,
             live: VecDeque::new(),
             live_rate: 48_000,
@@ -271,8 +310,6 @@ impl App {
             scoring: false,
             score: None,
             latency_ms: 0.0,
-            motion_on: true,
-            hand_on: true,
             show_neck: false,
             scroll_to_sel: false,
             latency_measured: false,
@@ -320,17 +357,24 @@ impl App {
             self.latency_ms = (l as f32).clamp(0.0, 400.0);
         }
         self.latency_measured = b("latencyMeasured").unwrap_or(false);
-        self.motion_on = b("motion").unwrap_or(true);
-        self.hand_on = b("hand").unwrap_or(true);
         self.check_updates = b("checkUpdates");
-        // "playerView" is how 0.1.1 and earlier stored the choice
-        self.neck_view = v
-            .get("neckView")
-            .and_then(|x| x.as_str())
-            .and_then(draw::NeckView::from_id)
-            .unwrap_or(if b("playerView").unwrap_or(false) { draw::NeckView::Player } else { draw::NeckView::Across });
+        let usual = Showing::default();
+        self.showing = Showing {
+            // "playerView" is how 0.1.1 and earlier stored the choice
+            view: v.get("neckView").and_then(|x| x.as_str()).and_then(neck::View::from_id).unwrap_or(if b("playerView").unwrap_or(false) {
+                neck::View::Player
+            } else {
+                usual.view
+            }),
+            hand: b("hand").unwrap_or(usual.hand),
+            solid: f("handSolid").map_or(usual.solid, |v| (v as f32).clamp(0.2, 1.0)),
+            strings: b("motion").unwrap_or(usual.strings),
+            scale: b("scale").unwrap_or(usual.scale),
+            labels: if v.get("labels").and_then(|x| x.as_str()) == Some("names") { Labels::Names } else { usual.labels },
+        };
         self.lefty = b("leftHanded").unwrap_or(false);
-        self.count_in = b("countIn").unwrap_or(true);
+        // 0.1.6 and earlier counted in unless told not to, and saved that as "countIn"
+        self.count_in = b("countInFirst").unwrap_or(false);
         self.metronome = b("metronome").unwrap_or(false);
         self.out_name = v.get("output").and_then(|x| x.as_str()).map(str::to_string);
         self.in_name = v.get("input").and_then(|x| x.as_str()).map(str::to_string);
@@ -338,9 +382,12 @@ impl App {
 
     fn save_prefs(&self) {
         let Some(p) = prefs_path() else { return };
+        let on = &self.showing;
         let v = serde_json::json!({
-            "speed": self.speed, "latencyMs": self.latency_ms, "latencyMeasured": self.latency_measured, "checkUpdates": self.check_updates, "motion": self.motion_on, "hand": self.hand_on, "neckView": self.neck_view.id(), "leftHanded": self.lefty,
-            "countIn": self.count_in, "metronome": self.metronome, "output": self.out_name, "input": self.in_name,
+            "speed": self.speed, "latencyMs": self.latency_ms, "latencyMeasured": self.latency_measured, "checkUpdates": self.check_updates, "leftHanded": self.lefty,
+            "countInFirst": self.count_in, "metronome": self.metronome, "output": self.out_name, "input": self.in_name,
+            "neckView": on.view.id(), "hand": on.hand, "handSolid": on.solid, "motion": on.strings, "scale": on.scale,
+            "labels": if on.labels == Labels::Names { "names" } else { "degrees" },
         });
         if let Some(d) = p.parent() {
             let _ = std::fs::create_dir_all(d);
@@ -350,11 +397,12 @@ impl App {
 
     fn open_output(&mut self) {
         self.out = None;
+        self.on = false;
         match audio_io::open_output(self.out_name.as_deref()) {
             Ok(o) => {
                 self.out_err = None;
                 self.out = Some(o);
-                self.push_sources(false);
+                self.push_sources();
             }
             Err(e) => self.out_err = Some(format!("{e:#}")),
         }
@@ -396,17 +444,37 @@ impl App {
         }
     }
 
+    /// The song is playing, or was asked to this very moment.
     fn playing(&self) -> bool {
-        self.out.as_ref().is_some_and(|o| o.shared.playing.load(Ordering::Relaxed))
+        self.on && self.out.as_ref().is_some_and(|o| !o.shared.over(self.run))
     }
 
+    /// What was asked for can be heard.
+    fn sounding(&self) -> bool {
+        self.playing() && self.out.as_ref().is_some_and(|o| o.shared.sounds(self.run))
+    }
+
+    fn counting(&self) -> bool {
+        self.sounding() && self.out.as_ref().is_some_and(|o| o.shared.counting.load(Ordering::Relaxed))
+    }
+
+    /// The song time sounding now; None while nothing sounds, and during the count-in.
     fn pos(&self) -> Option<f64> {
-        let o = self.out.as_ref()?;
-        if !o.shared.playing.load(Ordering::Relaxed) {
+        if !self.sounding() || self.counting() {
             return None;
         }
-        let t = o.shared.pos();
+        let t = self.out.as_ref()?.shared.pos();
         (t >= 0.0).then_some(t)
+    }
+
+    /// The point of the song the page shows: what is playing, where the timeline is held, or where
+    /// playing will start.
+    fn here(&self) -> f64 {
+        self.scrub.or_else(|| self.pos()).unwrap_or(self.cursor)
+    }
+
+    fn secs(&self) -> f64 {
+        self.track.as_ref().map_or(0.0, |t| t.secs())
     }
 
     /// Each phrase (or chart line) of the part on show, as (start, end) in song seconds.
@@ -422,19 +490,56 @@ impl App {
         }
     }
 
-    /// Playing the whole track, the page follows the song: the phrase on show is the one playing.
+    /// The phrase at song time `t`: the one being played, or the one coming up in a rest.
+    fn phrase_at(&self, t: f64) -> usize {
+        phrase_at(&self.segments(), t)
+    }
+
+    /// From where to where each phrase is played.
+    fn regions(&self) -> Vec<(f64, f64)> {
+        let line = matches!(self.study(), Some(Study::Line { .. }));
+        let secs = self.secs();
+        let with_breath = |(a, b): (f64, f64)| if line { ((a - BEFORE).max(0.0), (b + AFTER).min(secs)) } else { (a, b) };
+        self.segments().into_iter().map(with_breath).collect()
+    }
+
+    fn phrase_region(&self, k: usize) -> Option<(f64, f64)> {
+        self.regions().get(k).copied()
+    }
+
+    fn phrase_name(&self, k: usize) -> String {
+        match self.study() {
+            Some(Study::Line { lesson, .. }) => lesson.phrases.get(k).map(|p| format!("{} · {}", k + 1, p.nickname)),
+            Some(Study::Chords { lesson, .. }) => lesson.lines.get(k).and_then(|l| {
+                let (a, b) = (lesson.bars.get(*l.bars.first()?)?.index + 1, lesson.bars.get(*l.bars.last()?)?.index + 1);
+                Some(if a == b { format!("Line {} · bar {a}", l.label) } else { format!("Line {} · bars {a}–{b}", l.label) })
+            }),
+            None => None,
+        }
+        .unwrap_or_default()
+    }
+
+    /// The page follows the song: the phrase on show is the one at the playhead.
     fn follow_song(&mut self) {
-        if !self.whole || !self.playing() {
+        if self.on && !self.playing() {
+            // it came to its end: back to where it was started from, to be played again
+            self.on = false;
+            self.cursor = self.origin;
+        } else if let Some(t) = self.pos() {
+            self.cursor = t;
+        }
+        let here = self.here();
+        // a repeated phrase stays on show to its last breath, when the next one is already near
+        if self.repeat && self.phrase_region(self.sel).is_some_and(|(a, b)| here > a - 0.1 && here < b + 0.1) {
             return;
         }
-        // counting in (no position yet), and before the first phrase, the first one is coming up
-        let t = self.pos().unwrap_or(0.0);
-        let segs = self.segments();
-        let k = segs.iter().rposition(|&(a, _)| a <= t).unwrap_or(0);
-        if self.sel[idx(self.part)] != k {
-            self.sel[idx(self.part)] = k;
-            self.scroll_to_sel = true;
-        }
+        self.show_phrase(self.phrase_at(here));
+    }
+
+    /// Phrase `k` is the one on show, in the list too.
+    fn show_phrase(&mut self, k: usize) {
+        self.scroll_to_sel |= self.sel != k;
+        self.sel = k;
     }
 
     fn study(&self) -> Option<&Study> {
@@ -463,7 +568,7 @@ impl App {
             return;
         }
         self.voice = v;
-        self.sel[idx(Part::Lead)] = 0;
+        self.regroup();
         if let (Some(t), Some(s)) = (&self.track, self.study_of(Part::Lead)) {
             session::render_guide(Part::Lead, s.tr(), t.secs(), self.tx.clone(), self.wake.clone());
         }
@@ -479,18 +584,16 @@ impl App {
         self.voices.clear();
         self.voice = 0;
         self.sides.clear();
-        self.story_open = true;
         self.pace = Pace::AsHeard;
-        self.sel = [0; 3];
+        (self.cursor, self.origin, self.scrub, self.sel) = (0.0, 0.0, None, 0);
         self.score = None;
-        self.whole = false;
         if t.example.is_none() {
             self.stems = None;
             self.sep = Sep::Idle;
         }
         self.mix = Mix::ORIGINAL;
         self.track = Some(t);
-        self.push_sources(false);
+        self.push_sources();
         self.analyse_all();
     }
 
@@ -602,7 +705,6 @@ impl App {
         if pace == self.pace {
             return;
         }
-        let playing = self.playing() && self.take.is_none();
         self.pace = pace;
         for (k, tr) in self.heard.iter().enumerate() {
             if let (Some(tr), PartState::Ready(_)) = (tr, &self.parts[k]) {
@@ -610,12 +712,10 @@ impl App {
             }
         }
         self.sides = self.heard_sides.iter().map(|(l, tr)| (l.clone(), at_pace(tr, pace))).collect();
-        self.sel = [0; 3];
         self.score = None;
         self.agree_on_song();
-        if playing {
-            self.play_region(false);
-        }
+        self.regroup();
+        self.cmd(Cmd::Beats(self.beats()));
     }
 
     fn try_example(&mut self, part: Part) {
@@ -683,7 +783,7 @@ impl App {
             Msg::Guide(p, g) => {
                 self.guides[idx(p)] = Some(g);
                 if p == self.part {
-                    self.push_sources(true);
+                    self.push_sources();
                 }
             }
             Msg::Install(what, got, total) => self.sep = Sep::Installing(what, got, total),
@@ -710,7 +810,7 @@ impl App {
                 self.stems = Some(stems);
                 // focus on the studied part by default once the stems exist
                 self.mix = focus_mix(self.part, true);
-                self.push_sources(false);
+                self.push_sources();
                 self.say("Separated. Each part is analysed again from its own stem.");
                 self.analyse_all();
             }
@@ -741,9 +841,9 @@ impl App {
 
     // ---------------------------------------------------------------- the mix
 
-    fn push_sources(&mut self, keep_playing: bool) {
+    /// What can be heard of this song now. Whatever is playing goes on playing.
+    fn push_sources(&mut self) {
         let Some(t) = &self.track else { return };
-        let was = keep_playing && self.playing();
         let mut list = Vec::new();
         match &self.stems {
             Some(st) => {
@@ -759,9 +859,6 @@ impl App {
         let src = Arc::new(Sources::new(t.mono.clone(), list));
         self.cmd(Cmd::Sources(src));
         self.push_gains();
-        if was {
-            self.play_region(false);
-        }
     }
 
     fn push_gains(&self) {
@@ -777,38 +874,6 @@ impl App {
 
     // ---------------------------------------------------------------- playback
 
-    fn region(&self) -> (f64, f64, String) {
-        let secs = self.track.as_ref().map_or(0.0, |t| t.secs());
-        let whole = (0.0, secs, "Whole track".to_string());
-        if self.whole {
-            return whole;
-        }
-        let sel = self.sel[idx(self.part)];
-        match self.study() {
-            Some(Study::Line { lesson, .. }) => lesson.phrases.get(sel).map_or(whole.clone(), |ph| {
-                ((ph.t0 - 0.12).max(0.0), (ph.t1 + 0.3).min(secs), format!("Phrase {} · {}", sel + 1, ph.nickname))
-            }),
-            Some(Study::Chords { lesson, .. }) => lesson
-                .lines
-                .get(sel)
-                .and_then(|line| {
-                    let a = lesson.bars.get(*line.bars.first()?)?;
-                    let b = lesson.bars.get(*line.bars.last()?)?;
-                    Some((a.t0, b.t1, format!("Line {} · bars {}–{}", line.label, a.index + 1, b.index + 1)))
-                })
-                .unwrap_or(whole),
-            None => whole,
-        }
-    }
-
-    fn steps(&self) -> usize {
-        match self.study() {
-            Some(Study::Line { lesson, .. }) => lesson.phrases.len(),
-            Some(Study::Chords { lesson, .. }) => lesson.lines.len(),
-            None => 0,
-        }
-    }
-
     /// The song's beat, one for all its parts: heard in the whole band when that was analysed,
     /// so the click is the same whichever part is on screen.
     fn song_pulse(&self) -> Option<&woodshed_core::types::BeatGrid> {
@@ -818,56 +883,123 @@ impl App {
         })
     }
 
-    fn grid_clicks(&self, from: f64, to: f64) -> (Vec<(f64, bool)>, Vec<(f64, bool)>) {
-        let Some(tr) = self.study().map(|s| s.tr()) else { return (vec![], vec![]) };
-        clicks_for(self.song_pulse().unwrap_or(&tr.grid), from, to)
+    /// The grid the click and the count-in keep to.
+    fn pulse(&self) -> Option<&woodshed_core::types::BeatGrid> {
+        self.song_pulse().or_else(|| self.study().map(|s| &s.tr().grid))
     }
 
-    fn play_region(&mut self, with_count: bool) {
+    fn beats(&self) -> Clicks {
+        self.pulse().map_or_else(Vec::new, beats_of)
+    }
+
+    /// Plays from the playhead to the end of the song, or round the repeated phrase.
+    fn play(&mut self, with_count: bool) {
         if self.out.is_none() {
             self.say("No audio output: choose one in Settings.");
             return;
         }
-        let (from, to, _) = self.region();
-        let (count, beats) = self.grid_clicks(from, to);
+        let secs = self.secs();
+        let mut start = self.cursor;
+        // at the very end, Play means again from the top
+        if start >= secs - 0.05 {
+            start = 0.0;
+        }
+        let mut end = secs;
+        let mut repeat = None;
+        if let Some(t) = &self.take {
+            (start, end) = (t.setup.from, t.setup.to);
+        } else if self.repeat
+            && let Some((a, b)) = self.phrase_region(self.sel)
+        {
+            if !(a - 0.05..b - 0.05).contains(&start) {
+                start = a;
+            }
+            repeat = Some((a, b));
+        }
+        self.cursor = start;
+        let count = with_count && (self.count_in || self.take.is_some());
+        let count_in = self.pulse().filter(|_| count).map_or_else(Vec::new, |g| count_in_for(g, start));
         self.cmd(Cmd::Metronome(self.metronome));
-        self.cmd(Cmd::Play(PlaySpec {
-            from,
-            to,
-            looped: self.looped && self.take.is_none(),
-            speed: self.speed as f64,
-            count_in: if with_count && (self.count_in || self.take.is_some()) { count } else { vec![] },
-            beats,
-        }));
+        self.run += 1;
+        (self.on, self.asked) = (true, Instant::now());
+        self.cmd(Cmd::Play(PlaySpec { run: self.run, start, end, repeat, speed: self.speed as f64, count_in, beats: self.beats() }));
     }
 
+    /// Stops where it is: Play goes on from here.
     fn stop(&mut self) {
+        if let Some(t) = self.pos() {
+            self.cursor = t;
+        }
+        self.on = false;
         self.cmd(Cmd::Stop);
     }
 
     fn toggle_play(&mut self) {
-        if self.playing() {
+        if self.take.is_some() {
+            self.end_take();
+        } else if self.playing() {
             self.stop();
-            if self.take.is_some() {
-                self.finish_take();
-            }
         } else {
             self.show_neck = true;
-            self.play_region(true);
+            self.play(true);
         }
     }
 
+    /// Moves the playhead. What is playing goes on from there.
+    fn seek(&mut self, t: f64) {
+        if self.take.is_some() {
+            return;
+        }
+        let t = t.clamp(0.0, self.secs());
+        (self.cursor, self.origin) = (t, t);
+        self.show_phrase(self.phrase_at(t));
+        if self.playing() {
+            self.play(false);
+        }
+    }
+
+    /// Goes to the start of a phrase.
+    fn pick(&mut self, k: usize) {
+        if let Some((a, _)) = self.phrase_region(k) {
+            self.seek(a);
+        }
+    }
+
+    /// Next phrase; or back to the start of this one, and from there to the one before.
     fn step(&mut self, d: i64) {
-        let n = self.steps();
+        let n = self.segments().len();
         if n == 0 {
             return;
         }
-        let i = &mut self.sel[idx(self.part)];
-        *i = (*i as i64 + d).clamp(0, n as i64 - 1) as usize;
-        self.whole = false;
-        if self.playing() {
-            self.play_region(false);
+        let into = self.here() - self.phrase_region(self.sel).map_or(0.0, |r| r.0);
+        let k = if d < 0 && into > 0.8 { self.sel } else { (self.sel as i64 + d).clamp(0, n as i64 - 1) as usize };
+        self.pick(k);
+    }
+
+    /// Repeating can be switched at any moment, and what is sounding is not disturbed: switched
+    /// off, the song goes on to its end.
+    fn set_repeat(&mut self, on: bool) {
+        self.repeat = on;
+        self.send_repeat();
+    }
+
+    fn send_repeat(&self) {
+        if self.take.is_none() {
+            self.cmd(Cmd::Repeat(if self.repeat { self.phrase_region(self.sel) } else { None }));
         }
+    }
+
+    fn set_click(&mut self, on: bool) {
+        self.metronome = on;
+        self.cmd(Cmd::Metronome(on));
+    }
+
+    /// The phrases are other ones now (another part, another line, another count): the page shows
+    /// the one at the playhead.
+    fn regroup(&mut self) {
+        self.sel = self.phrase_at(self.here());
+        self.scroll_to_sel = true;
+        self.send_repeat();
     }
 
     fn set_part(&mut self, p: Part) {
@@ -885,21 +1017,24 @@ impl App {
         if self.stems.is_some() && self.mix.stems != Mix::ORIGINAL.stems {
             self.mix = focus_mix(p, true);
         }
-        self.push_sources(true);
+        self.push_sources();
+        self.regroup();
     }
 
     fn bump_speed(&mut self, d: f32) {
         self.speed = ((self.speed + d) * 20.0).round() / 20.0;
         self.speed = self.speed.clamp(0.4, 1.0);
-        if self.playing() {
-            self.play_region(false);
+        // a take keeps the speed it is scored at
+        if self.take.is_none() {
+            self.cmd(Cmd::Speed(self.speed as f64));
         }
     }
 
     // ---------------------------------------------------------------- play along
 
-    fn start_take(&mut self) {
-        if self.calib.is_some() {
+    /// Records the player over the phrase on show, or from the playhead to the end of the song.
+    fn start_take(&mut self, to_the_end: bool) {
+        if self.calib.is_some() || self.take.is_some() {
             return;
         }
         if self.study().is_none() {
@@ -909,9 +1044,17 @@ impl App {
         if !self.open_input() {
             return;
         }
-        let (from, to, _) = self.region();
-        let (count, _) = self.grid_clicks(from, to);
-        let take_start = count.first().map_or(from, |c| c.0);
+        self.stop();
+        let secs = self.secs();
+        let phrase = self.phrase_region(self.sel).unwrap_or((0.0, secs));
+        let (from, to) = if to_the_end { (if self.cursor > secs - 0.5 { 0.0 } else { self.cursor }, secs) } else { phrase };
+        (self.cursor, self.origin) = (from, from);
+        self.show_phrase(self.phrase_at(from));
+        self.show_neck = true;
+        // the take's clock starts with the count-in
+        let speed = self.speed as f64;
+        let count = self.pulse().map_or_else(Vec::new, |g| count_in_for(g, from));
+        let take_start = from - lead_in(&count, from, speed) * speed;
         // drop what the input said before now
         if let Some(i) = &self.input {
             while i.rx.try_recv().is_ok() {}
@@ -922,13 +1065,33 @@ impl App {
             asked: Instant::now(),
             buf: Vec::new(),
             rate: self.live_rate,
-            setup: TakeSetup { take_start, from, to, latency: self.latency_ms as f64 / 1000.0, speed: self.speed as f64 },
+            setup: TakeSetup { take_start, from, to, latency: self.latency_ms as f64 / 1000.0, speed, key: self.study().map(Study::key) },
             part: self.part,
         });
         self.score = None;
         if !self.latency_measured && !self.nudged {
             self.nudged = true;
             self.say("Tip: measure your latency once (Settings, then Measure) so your timing is judged fairly.");
+        }
+    }
+
+    /// The player ends the take: what they played so far is scored, and what they did not get to is
+    /// not held against them.
+    fn end_take(&mut self) {
+        let reached = self.pos();
+        self.stop();
+        let Some(t) = &mut self.take else { return };
+        match reached {
+            Some(at) if at > t.setup.from + 0.5 => {
+                t.setup.to = t.setup.to.min(at);
+                self.finish_take();
+            }
+            _ => {
+                self.take = None;
+                self.close_input();
+                self.cursor = self.origin;
+                self.say("Stopped before the first notes, so there is nothing to score.");
+            }
         }
     }
 
@@ -1007,7 +1170,7 @@ impl App {
 
     /// Runs every frame while a measurement is under way.
     fn tick_calib(&mut self) {
-        let playing = self.playing();
+        let playing = self.out.as_ref().is_some_and(|o| o.shared.playing.load(Ordering::Relaxed));
         let Some(c) = &mut self.calib else { return };
         if playing {
             c.seen_playing = true;
@@ -1144,7 +1307,7 @@ impl App {
             self.level *= 0.85;
         }
         if go {
-            self.play_region(true);
+            self.play(true);
         }
         if calib_go {
             self.cmd(Cmd::Clicks {
@@ -1160,7 +1323,16 @@ impl App {
         if ctx.egui_wants_keyboard_input() {
             return;
         }
-        let pressed = |k: Key| ctx.input(|i| i.key_pressed(k));
+        // with the keys that were held at that moment: a quick Shift+R is over within one frame
+        let press = |k: Key| {
+            ctx.input(|i| {
+                i.events.iter().find_map(|e| match e {
+                    egui::Event::Key { key, pressed: true, modifiers, .. } if *key == k => Some(*modifiers),
+                    _ => None,
+                })
+            })
+        };
+        let pressed = |k: Key| press(k).is_some_and(|m| !m.command && !m.ctrl && !m.alt);
         if pressed(Key::Space) {
             self.toggle_play();
         }
@@ -1175,28 +1347,24 @@ impl App {
                 self.set_part(p);
             }
         }
-        if pressed(Key::L) {
-            self.looped = !self.looped;
+        if pressed(Key::Home) {
+            self.seek(0.0);
         }
-        if pressed(Key::W) {
-            self.whole = !self.whole;
-            if self.playing() {
-                self.play_region(false);
-            }
+        if pressed(Key::L) {
+            self.set_repeat(!self.repeat);
         }
         if pressed(Key::M) {
-            self.metronome = !self.metronome;
-            self.cmd(Cmd::Metronome(self.metronome));
+            self.set_click(!self.metronome);
         }
         if pressed(Key::C) {
             self.count_in = !self.count_in;
         }
         if pressed(Key::F) {
-            self.hand_on = !self.hand_on;
+            self.showing.hand = !self.showing.hand;
             self.save_prefs();
         }
         if pressed(Key::V) {
-            self.neck_view = self.neck_view.next();
+            self.showing.view = self.showing.view.next();
             self.save_prefs();
         }
         if pressed(Key::H) {
@@ -1204,15 +1372,14 @@ impl App {
             self.save_prefs();
         }
         if pressed(Key::S) {
-            self.motion_on = !self.motion_on;
+            self.showing.strings = !self.showing.strings;
             self.save_prefs();
         }
         if pressed(Key::R) {
             if self.take.is_some() {
-                self.stop();
-                self.finish_take();
+                self.end_take();
             } else {
-                self.start_take();
+                self.start_take(press(Key::R).is_some_and(|m| m.shift));
             }
         }
         if pressed(Key::Minus) || pressed(Key::OpenBracket) {
@@ -1221,7 +1388,8 @@ impl App {
         if pressed(Key::Plus) || pressed(Key::Equals) || pressed(Key::CloseBracket) {
             self.bump_speed(0.05);
         }
-        if pressed(Key::Escape) {
+        // an open menu closes itself
+        if pressed(Key::Escape) && !egui::Popup::is_any_open(ctx) && !self.close_window() {
             self.stop();
             if self.take.take().is_some() {
                 self.close_input();
@@ -1230,7 +1398,7 @@ impl App {
         if pressed(Key::Questionmark) || pressed(Key::F1) {
             self.show_keys = !self.show_keys;
         }
-        if ctx.input(|i| i.modifiers.command && i.key_pressed(Key::O)) {
+        if press(Key::O).is_some_and(|m| m.command) {
             self.pick_file();
         }
     }
@@ -1248,11 +1416,6 @@ fn focus_mix(part: Part, stems: bool) -> Mix {
 
 const DEG: [&str; 12] = ["1", "♭2", "2", "♭3", "3", "4", "♭5", "5", "♭6", "6", "♭7", "7"];
 
-fn fmt_time(t: f64) -> String {
-    let t = t.max(0.0);
-    format!("{}:{:04.1}", (t / 60.0) as u32, t % 60.0)
-}
-
 impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         while let Ok(m) = self.rx.try_recv() {
@@ -1264,13 +1427,13 @@ impl eframe::App for App {
         self.pump_input();
         self.tick_calib();
         // a take ends when its one pass ends
-        let playing = self.playing();
+        let (playing, sounding) = (self.playing(), self.sounding());
         if let Some(t) = &mut self.take {
-            if playing {
+            if sounding {
                 t.seen_playing = true;
-            } else if t.seen_playing {
+            } else if t.seen_playing && !playing {
                 self.finish_take();
-            } else if t.asked.elapsed() > Duration::from_secs(3) {
+            } else if !t.seen_playing && t.asked.elapsed() > Duration::from_secs(3) {
                 let armed = t.armed;
                 self.take = None;
                 self.close_input();
@@ -1280,6 +1443,9 @@ impl eframe::App for App {
                     "No sound is coming in from the input. Check the input in Settings, and on macOS allow microphone access."
                 });
             }
+        } else if playing && !sounding && self.asked.elapsed() > Duration::from_secs(3) {
+            self.stop();
+            self.say("Nothing is coming out of the sound output. Choose one in Settings.");
         }
         let dropped: Vec<PathBuf> =
             ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).filter(|p| !p.as_os_str().is_empty()).collect());
@@ -1304,26 +1470,30 @@ impl eframe::App for App {
         egui::Panel::top("top").frame(theme::bar(theme::PANEL).stroke(edge)).show(ui, |ui| self.top_bar(ui));
         if self.track.is_some() {
             egui::Panel::bottom("transport")
-                .frame(theme::bar(theme::PANEL).stroke(edge).inner_margin(egui::Margin::symmetric(18, 12)))
+                .frame(theme::bar(theme::PANEL).stroke(edge).inner_margin(egui::Margin::symmetric(18, 10)))
                 .show(ui, |ui| self.transport(ui));
         }
-        if self.track.is_some() {
+        // in a narrow window the timeline does the list's work
+        if self.track.is_some() && ctx.content_rect().width() >= 860.0 {
             egui::Panel::left("steps")
                 .frame(theme::bar(theme::PANEL).stroke(edge).inner_margin(egui::Margin::symmetric(10, 14)))
-                .default_size(260.0)
+                .default_size(236.0)
                 .resizable(true)
                 .show(ui, |ui| self.step_list(ui));
         }
         egui::CentralPanel::default().frame(egui::Frame::new().fill(theme::BG)).show(ui, |ui| {
             egui::ScrollArea::vertical().auto_shrink([false; 2]).show(ui, |ui| {
-                egui::Frame::new().inner_margin(egui::Margin { left: 28, right: 28, top: 22, bottom: 28 }).show(ui, |ui| {
-                    // a readable line length on wide screens; set_max_width sets, it does not cap
-                    ui.set_max_width(ui.available_width().min(1120.0));
-                    if self.track.is_none() {
-                        self.welcome(ui);
-                    } else {
-                        self.lesson(ui);
-                    }
+                egui::Frame::new().inner_margin(egui::Margin { left: 22, right: 22, top: 12, bottom: 28 }).show(ui, |ui| {
+                    // on a wide screen a column in the middle
+                    let mut column = ui.available_rect_before_wrap();
+                    column = column.shrink2(egui::vec2((column.width() - WIDEST).max(0.0) / 2.0, 0.0));
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(column), |ui| {
+                        if self.track.is_none() {
+                            self.welcome(ui);
+                        } else {
+                            self.lesson(ui);
+                        }
+                    });
                 });
             });
         });
@@ -1351,12 +1521,15 @@ impl eframe::App for App {
 
 impl App {
     fn top_bar(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            let (r, _) = ui.allocate_exact_size(egui::vec2(12.0, 20.0), egui::Sense::hover());
+        let narrow = ui.available_width() < 930.0;
+        theme::row(ui, |ui| {
+            let (r, _) = ui.allocate_exact_size(egui::vec2(12.0, 30.0), egui::Sense::hover());
             ui.painter().circle_filled(r.center(), 5.0, ACCENT);
-            ui.label(theme::bold("Woodshed", 18.0));
-            ui.add_space(12.0);
-            if ui.button("Open track…").on_hover_text("Open an audio file (Ctrl/Cmd+O), or drop one on the window").clicked() {
+            if !narrow {
+                ui.label(theme::bold("Woodshed", 18.0));
+                ui.add_space(8.0);
+            }
+            if ui.button("Open…").on_hover_text("Open an audio file (Ctrl/Cmd+O), or drop one on the window").clicked() {
                 self.pick_file();
             }
             if self.loading {
@@ -1364,8 +1537,17 @@ impl App {
                 ui.label(theme::meta("Opening…"));
             }
             if let Some(t) = &self.track {
-                ui.add_space(4.0);
-                ui.label(theme::meta(&t.title));
+                // the title gives way first when the window is narrow
+                let room = (ui.available_width() - if narrow { 600.0 } else { 690.0 }).clamp(0.0, 260.0);
+                if room > 40.0 {
+                    let wide = ui
+                        .fonts_mut(|f| f.layout_no_wrap(t.title.clone(), egui::FontId::new(15.0, theme::semibold()), theme::TEXT).size().x);
+                    let size = egui::vec2(wide.min(room) + 1.0, 30.0);
+                    ui.add_space(4.0);
+                    ui.add_sized(size, egui::Label::new(theme::bold(&t.title, 15.0)).truncate());
+                }
+                ui.add_space(8.0);
+                self.part_tabs(ui, narrow);
             }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.button("Settings").clicked() {
@@ -1373,7 +1555,7 @@ impl App {
                     self.data_size = session::own_dirs().iter().map(|d| session::dir_size(d)).sum();
                     self.confirm_remove = false;
                 }
-                if ui.button("Shortcuts").on_hover_text("? or F1").clicked() {
+                if ui.button("?").on_hover_text("Keyboard shortcuts (? or F1)").clicked() {
                     self.show_keys = true;
                 }
                 if let Some(u) = &self.update
@@ -1387,44 +1569,43 @@ impl App {
                 self.stem_button(ui);
             });
         });
-        if self.track.is_some() {
-            let tabs: Vec<(Part, String)> = PARTS
-                .iter()
-                .map(|&p| {
-                    let state = match &self.parts[idx(p)] {
+    }
+
+    /// Which part of the song is studied.
+    fn part_tabs(&mut self, ui: &mut Ui, narrow: bool) {
+        let example = self.track.as_ref().is_some_and(|t| t.example.is_some());
+        let mut pick = None;
+        theme::group(ui, |ui| {
+            for p in PARTS {
+                let name = match p {
+                    Part::Lead if narrow => "Solo",
+                    Part::Rhythm if narrow => "Rhythm",
+                    _ => part_label(p),
+                };
+                let (mut label, about) = (
+                    name.to_string(),
+                    match &self.parts[idx(p)] {
                         PartState::Ready(s) => match s.as_ref() {
                             Study::Line { tr, .. } => format!("{} notes", tr.notes.len()),
                             Study::Chords { tr, .. } => format!("{} chords", tr.chords.as_ref().map_or(0, |c| c.len())),
                         },
-                        PartState::Running(_, f) => format!("decoding {:.0}%", f * 100.0),
-                        PartState::Failed(_) => "failed".into(),
-                        PartState::Waiting => {
-                            if self.track.as_ref().is_some_and(|t| t.example.is_some()) {
-                                "example".into()
-                            } else {
-                                "waiting".into()
-                            }
-                        }
-                    };
-                    (p, state)
-                })
-                .collect();
-            ui.add_space(8.0);
-            let mut pick = None;
-            theme::group(ui, |ui| {
-                for (p, state) in &tabs {
-                    let k = idx(*p) + 1;
-                    if theme::chip(ui, self.part == *p, &format!("{}   {state}", part_label(*p)))
-                        .on_hover_text(format!("Study the {} (key {k})", part_label(*p).to_lowercase()))
-                        .clicked()
-                    {
-                        pick = Some(*p);
-                    }
+                        PartState::Running(..) => "being worked out".into(),
+                        PartState::Failed(_) => "could not be worked out".into(),
+                        PartState::Waiting if example => "its own example".into(),
+                        PartState::Waiting => "waiting".into(),
+                    },
+                );
+                if let PartState::Running(_, f) = &self.parts[idx(p)] {
+                    label += &format!("  {:.0}%", f * 100.0);
                 }
-            });
-            if let Some(p) = pick {
-                self.set_part(p);
+                let help = format!("{}: {about} (key {})", part_label(p), idx(p) + 1);
+                if theme::chip(ui, self.part == p, &label).on_hover_text(help).clicked() {
+                    pick = Some(p);
+                }
             }
+        });
+        if let Some(p) = pick {
+            self.set_part(p);
         }
     }
 
@@ -1522,7 +1703,7 @@ impl App {
             ui.add_space(6.0);
             ui.label(theme::h1("Learn a part from a recording").size(34.0));
             ui.add_space(10.0);
-            ui.label(RichText::new("Open a song. Woodshed works out what the solo, the rhythm guitar and the bass play, then teaches it phrase by phrase: the notes, where they sit on the neck, why they work, and how to remember them. Loop it slower, hear your part brought forward, then play along and get a score.").size(15.5).color(theme::TEXT2));
+            ui.label(RichText::new("Open a song. Woodshed works out what the solo, the rhythm guitar and the bass play, then teaches it phrase by phrase: the notes, where they sit on the neck, why they work, and how to remember them. Slow it down, repeat the hard parts, hear your part brought forward, then play along and get a score.").size(15.5).color(theme::TEXT2));
             ui.add_space(22.0);
             ui.horizontal(|ui| {
                 // centre the two buttons
@@ -1570,688 +1751,19 @@ impl App {
         });
     }
 
-    fn step_list(&mut self, ui: &mut Ui) {
-        ui.add_space(6.0);
-        let i = idx(self.part);
-        let mut pick = None;
-        let scroll = std::mem::take(&mut self.scroll_to_sel);
-        let second = self.second_voice(i);
-        match &self.parts[i] {
-            PartState::Ready(s) => match second.unwrap_or(s.as_ref()) {
-                Study::Line { lesson, .. } => {
-                    ui.label(theme::eyebrow(format!("Phrases · {}", lesson.phrases.len())));
-                    ui.add_space(4.0);
-                    egui::ScrollArea::vertical().show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.y = 2.0;
-                        for (k, ph) in lesson.phrases.iter().enumerate() {
-                            let sub = format!("{}  ·  {} notes", fmt_time(ph.t0), ph.note_idx.len());
-                            let row = theme::list_row(
-                                ui,
-                                (!self.whole || self.playing()) && self.sel[i] == k,
-                                &(k + 1).to_string(),
-                                &ph.nickname,
-                                &sub,
-                                Some(ph.difficulty),
-                            )
-                            .on_hover_text(format!("Difficulty {}/5", ph.difficulty));
-                            if scroll && self.sel[i] == k {
-                                row.scroll_to_me(Some(Align::Center));
-                            }
-                            if row.clicked() {
-                                pick = Some(k);
-                            }
-                        }
-                    });
-                }
-                Study::Chords { lesson, .. } => {
-                    ui.label(theme::eyebrow("Chart"));
-                    ui.add_space(4.0);
-                    egui::ScrollArea::vertical().show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.y = 2.0;
-                        for (k, line) in lesson.lines.iter().enumerate() {
-                            let chords: Vec<String> = line
-                                .bars
-                                .iter()
-                                .filter_map(|&b| lesson.bars.get(b))
-                                .map(|b| b.slots.iter().map(|s| s.chord.as_str()).collect::<Vec<_>>().join(" "))
-                                .collect();
-                            let sub = format!("{} bars", line.bars.len());
-                            let row = theme::list_row(
-                                ui,
-                                (!self.whole || self.playing()) && self.sel[i] == k,
-                                &line.label,
-                                &chords.join("  |  "),
-                                &sub,
-                                None,
-                            );
-                            if scroll && self.sel[i] == k {
-                                row.scroll_to_me(Some(Align::Center));
-                            }
-                            if row.clicked() {
-                                pick = Some(k);
-                            }
-                        }
-                    });
-                }
-            },
-            PartState::Running(stage, f) => {
-                ui.label(format!("Decoding the {}…", part_label(self.part).to_lowercase()));
-                ui.add(egui::ProgressBar::new(*f as f32).text(stage.clone()));
-            }
-            PartState::Failed(e) => {
-                ui.colored_label(ACCENT, e);
-            }
-            PartState::Waiting => {
-                ui.label("This example has only one part. Try the other parts' examples with 1, 2 and 3.");
-            }
+    /// Closes the window on top. False if there is none.
+    fn close_window(&mut self) -> bool {
+        if matches!(self.sep, Sep::Asking(..) | Sep::Failed(..)) {
+            self.sep = Sep::Idle;
+            return true;
         }
-        if let Some(k) = pick {
-            self.sel[i] = k;
-            self.whole = false;
-            if self.playing() {
-                self.play_region(false);
-            }
+        if self.show_calib {
+            self.cancel_calib();
+            self.show_calib = false;
+            return true;
         }
-    }
-
-    fn lesson(&mut self, ui: &mut Ui) {
-        let pos = self.pos();
-        let i = idx(self.part);
-        let sel = self.sel[i];
-        let verdicts: HashMap<usize, Verdict> = match &self.score {
-            Some((p, s)) if *p == self.part => s.notes.iter().map(|n| (n.idx, n.verdict)).collect(),
-            _ => HashMap::new(),
-        };
-        let mut set_view = None;
-        let mut set_labels = None;
-        let mut set_shown = None;
-        let mut sep_now = false;
-        let mut ask = None;
-        let pulse = self.song_pulse().cloned();
-        let (neck_view, lefty, labels, motion_on, hand_on) = (self.neck_view, self.lefty, self.labels, self.motion_on, self.hand_on);
-        let show_neck = std::mem::take(&mut self.show_neck);
-        // strings move only while the music plays, in song time (so in slow motion when slowed)
-        let now = pos.filter(|_| motion_on && self.playing());
-        let second = self.second_voice(i);
-        let PartState::Ready(study) = &self.parts[i] else {
-            ui.add_space(30.0);
-            ui.vertical_centered(|ui| {
-                ui.spinner();
-                ui.label(format!("Working out the {}…", part_label(self.part).to_lowercase()));
-            });
-            return;
-        };
-        let study = second.unwrap_or(study.as_ref());
-        let mut flip_story = false;
-        if let Some(st) = &self.stories[i] {
-            flip_story = song_card(ui, st, self.story_open);
-            ui.add_space(14.0);
-        }
-        let mut pick_voice = None;
-        if i == idx(Part::Lead)
-            && !self.voices.is_empty()
-            && let PartState::Ready(g1) = &self.parts[i]
-        {
-            pick_voice = voice_switch(ui, g1.tr(), &self.voices, self.voice, !self.sides.is_empty());
-            ui.add_space(14.0);
-        }
-        match study {
-            Study::Line { tr, lesson } => {
-                let Some(ph) = lesson.phrases.get(sel) else {
-                    ui.label("No phrases were found in this part.");
-                    return;
-                };
-                // in a song that changes key, each phrase is taught in its own key
-                let pkey = ph.key.as_ref().unwrap_or(&lesson.key);
-                let key = woodshed_core::theory::tonic_name(pkey.tonic, pkey.quality);
-                let before = sel.checked_sub(1).and_then(|k| lesson.phrases.get(k)).map(|p| p.key.as_ref().unwrap_or(&lesson.key));
-                let moved = before.is_some_and(|b| (b.tonic, b.quality) != (pkey.tonic, pkey.quality));
-                ui.label(
-                    RichText::new(format!("Phrase {} of {}", sel + 1, lesson.phrases.len()).to_uppercase())
-                        .family(theme::semibold())
-                        .size(11.5)
-                        .color(theme::ACCENT_INK),
-                );
-                ui.label(theme::h1(&ph.nickname));
-                ui.label(theme::meta(format!(
-                    "{} · {}{} · frets {}–{}",
-                    ph.name,
-                    ph.scale.name,
-                    ph.position.box_name.as_ref().map_or(String::new(), |b| format!(" · {b}")),
-                    ph.position.lo,
-                    ph.position.hi
-                )));
-                ui.add_space(4.0);
-                ui.horizontal_wrapped(|ui| {
-                    if moved {
-                        ui.label(
-                            RichText::new(format!("Key change → {key} {}", pkey.quality.as_str()))
-                                .family(theme::semibold())
-                                .color(theme::ACCENT_INK),
-                        );
-                    } else {
-                        theme::tag(ui, format!("{key} {}", pkey.quality.as_str()));
-                    }
-                    theme::tag(ui, format!("Home scale: {}", pkey.home.name));
-                    ask = theme::tag_menu(
-                        ui,
-                        tempo_tag(pulse.as_ref().unwrap_or(&lesson.grid)),
-                        "The song's tempo. Press it if the click feels too fast or too slow.",
-                        |ui| self.beat_menu(ui),
-                    );
-                    theme::tag(ui, lesson.tuning.name.clone());
-                    theme::tag(ui, format!("Part difficulty {}/5", lesson.difficulty));
-                });
-                ui.add_space(14.0);
-                if self.part == Part::Bass && !tr.settings.stem && self.track.as_ref().is_some_and(|t| t.example.is_none()) {
-                    let busy = matches!(self.sep, Sep::Running(..) | Sep::Installing(..));
-                    theme::card().stroke(egui::Stroke::new(1.0, WARN)).show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.horizontal(|ui| {
-                            ui.vertical(|ui| {
-                                ui.set_max_width(ui.available_width() - 190.0);
-                                ui.label(theme::h2("Read from the full mix"));
-                                ui.label(theme::meta(
-                                    "Where the bass is quiet or stops, a low guitar or voice can slip into this line. Separate the stems for an accurate bass line: it is analysed again from the bass alone.",
-                                ));
-                            });
-                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                                if busy {
-                                    ui.spinner();
-                                    ui.label(theme::meta("Separating…"));
-                                } else if ui.add(theme::primary("Separate stems")).clicked() {
-                                    sep_now = true;
-                                }
-                            });
-                        });
-                    });
-                    ui.add_space(12.0);
-                }
-                theme::card().show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.label(theme::eyebrow("Tab"));
-                    draw::tab(ui, &tr.notes, &ph.note_idx, &lesson.tuning, ph.t0 - 0.1, ph.t1 + 0.2, pos, &verdicts);
-                });
-                ui.add_space(12.0);
-                let neck = theme::card().show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(theme::eyebrow("On the neck"));
-                        ui.add_space(12.0);
-                        neck_toolbar(ui, neck_view, (motion_on, hand_on), Some(labels), &mut set_view, &mut set_shown, &mut set_labels);
-                    });
-                    ui.add_space(4.0);
-                    let dots = neck_dots(tr, lesson, sel, labels, pos);
-                    let (mut lo, mut hi) = (ph.position.lo.max(1) - 1, ph.position.hi + 1);
-                    let motion = now.map_or_else(Vec::new, |t| motion::for_notes(&tr.notes, t));
-                    // the fretting hand: until the music plays, it holds the phrase's first note
-                    let plan = hand::plan(&tr.notes, woodshed_core::fretboard::is_bass(&lesson.tuning));
-                    for p in plan.iter().filter(|p| ph.note_idx.contains(&p.note)) {
-                        (lo, hi) = (lo.min(p.hand), hi.max(p.hand + 3));
-                    }
-                    let hand = hand_on
-                        .then(|| {
-                            let start = plan.iter().find(|p| ph.note_idx.contains(&p.note)).map_or(ph.t0, |p| tr.notes[p.note].t);
-                            hand::at(&tr.notes, &plan, lesson.tuning.strings.len(), pos.unwrap_or(start))
-                        })
-                        .flatten();
-                    let extra = draw::NeckExtra { motion, muted: vec![], hand };
-                    draw::neck(ui, &lesson.tuning, &dots, lo.max(1), hi.max(lo + 4), neck_view, lefty, &extra);
-                    ui.add_space(6.0);
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(theme::eyebrow("Notes"));
-                        for n in &ph.names {
-                            ui.label(theme::bold(n, 15.0));
-                        }
-                        ui.add_space(20.0);
-                        ui.label(theme::eyebrow("Degrees"));
-                        for d in &ph.degrees {
-                            ui.label(RichText::new(d).family(theme::semibold()).size(15.0).color(theme::ACCENT_INK));
-                        }
-                    });
-                });
-                if show_neck {
-                    neck.response.scroll_to_me(None);
-                }
-                ui.add_space(12.0);
-                let mnem: Vec<String> = ph.mnemonics.iter().map(|m| format!("{}: {}", m.label, m.text)).collect();
-                two_columns(ui, &[("What is going on", &ph.insight)], &[("To remember it", &mnem), ("Drills", &ph.drills)]);
-                if sel == 0 {
-                    ui.add_space(12.0);
-                    let groove: Vec<String> = lesson.groove.iter().map(|g| format!("{}: {}", g.name, g.about)).collect();
-                    two_columns(ui, &[("The whole part", &lesson.overview)], &[("Groove", &groove)]);
-                }
-            }
-            Study::Chords { tr, lesson } => {
-                // the chord sounding now, big, and the next one
-                let chords = tr.chords.as_deref().unwrap_or(&[]);
-                let t = pos.unwrap_or_else(|| self.region().0 + 0.01);
-                let real = |c: &woodshed_core::types::Chord| c.q != woodshed_core::types::ChordQuality::N;
-                let sounding = chords.iter().position(|c| c.t <= t && t < c.t + c.d && real(c));
-                // between chords (count-in, a rest) keep showing the one coming up, else the last one:
-                // the neck must not vanish and make the page jump
-                let now_k = sounding.or_else(|| chords.iter().position(|c| c.t >= t && real(c))).or_else(|| chords.iter().rposition(real));
-                let now_chord = now_k.map(|k| &chords[k]);
-                let name =
-                    |c: &woodshed_core::types::Chord| woodshed_core::chordlesson::chord_label(c, lesson.key.tonic, lesson.key.quality);
-                ui.label(theme::eyebrow(if pos.is_some() && sounding.is_none() { "Coming up" } else { "Now playing" }));
-                ui.horizontal(|ui| {
-                    let big = theme::bold(now_k.map_or("–".into(), |k| name(&chords[k])), 52.0);
-                    ui.label(if sounding.is_some() || pos.is_none() { big } else { big.color(theme::TEXT3) });
-                    if let Some(n) = now_k.and_then(|k| chords[k + 1..].iter().find(|c| c.q != woodshed_core::types::ChordQuality::N)) {
-                        ui.add_space(10.0);
-                        ui.label(RichText::new(format!("then  {}", name(n))).size(20.0).color(theme::TEXT3));
-                    }
-                });
-                ui.horizontal_wrapped(|ui| {
-                    theme::tag(ui, format!("Key {}", lesson.key.name));
-                    theme::tag(ui, format!("Relative {}", lesson.relative.name));
-                    ask = theme::tag_menu(
-                        ui,
-                        tempo_tag(pulse.as_ref().unwrap_or(&lesson.grid)),
-                        "The song's tempo. Press it if the click feels too fast or too slow.",
-                        |ui| self.beat_menu(ui),
-                    );
-                    theme::tag(ui, format!("Form {}", lesson.form));
-                    theme::tag(ui, lesson.tuning.name.clone());
-                });
-                ui.add_space(14.0);
-                // the shape to finger, and the strum crossing it
-                let shape = now_chord
-                    .and_then(|c| woodshed_core::chordshapes::chord_shape(c.root, c.q, &lesson.tuning))
-                    .filter(|sh| sh.frets.len() == lesson.tuning.strings.len());
-                if let (Some(sh), Some(c)) = (&shape, now_chord) {
-                    let neck = theme::card().show(ui, |ui| {
-                        ui.set_width(ui.available_width());
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label(theme::eyebrow(format!("{} shape", sh.form)));
-                            ui.add_space(12.0);
-                            neck_toolbar(ui, neck_view, (motion_on, hand_on), None, &mut set_view, &mut set_shown, &mut set_labels);
-                        });
-                        ui.add_space(4.0);
-                        let dots: Vec<Dot> = sh
-                            .frets
-                            .iter()
-                            .enumerate()
-                            .filter_map(|(s, f)| {
-                                let f = (*f)?;
-                                let pc = (lesson.tuning.strings[s] + f).rem_euclid(12);
-                                Some(Dot {
-                                    s,
-                                    f,
-                                    // which finger: the hand shape is what a chord is learned by
-                                    label: sh.fingers.get(s).copied().flatten().filter(|&k| k > 0).map_or(String::new(), |k| k.to_string()),
-                                    kind: if pc == c.root.rem_euclid(12) { DotKind::Root } else { DotKind::Play },
-                                    active: false,
-                                })
-                            })
-                            .collect();
-                        let fretted: Vec<i32> = sh.frets.iter().flatten().copied().filter(|&f| f > 0).collect();
-                        let lo = fretted.iter().copied().min().unwrap_or(1).max(1);
-                        let hi = fretted.iter().copied().max().unwrap_or(3);
-                        let lo = if lo <= 2 { 1 } else { lo - 1 };
-                        let strums = tr.strums.as_deref().unwrap_or(&[]);
-                        let extra = draw::NeckExtra {
-                            motion: now.map_or_else(Vec::new, |t| motion::for_strum(&sh.frets, strums, &lesson.grid, t)),
-                            muted: (0..sh.frets.len()).filter(|&s| sh.frets[s].is_none()).collect(),
-                            hand: if hand_on { hand::chord(&sh.frets, &sh.fingers) } else { None },
-                        };
-                        draw::neck(ui, &lesson.tuning, &dots, lo, hi.max(lo + 3), neck_view, lefty, &extra);
-                    });
-                    if show_neck {
-                        neck.response.scroll_to_me(None);
-                    }
-                    ui.add_space(12.0);
-                }
-                theme::card().show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    ui.label(theme::eyebrow("Chart"));
-                    ui.add_space(4.0);
-                    egui::Grid::new("chart").spacing([6.0, 6.0]).show(ui, |ui| {
-                        for (k, line) in lesson.lines.iter().enumerate() {
-                            let here = (!self.whole || pos.is_some()) && k == sel;
-                            ui.label(theme::bold(&line.label, 14.0).color(if here { theme::ACCENT_INK } else { theme::TEXT3 }));
-                            for &b in &line.bars {
-                                if let Some(bar) = lesson.bars.get(b) {
-                                    let txt = bar.slots.iter().map(|s| s.chord.as_str()).collect::<Vec<_>>().join("  ");
-                                    let on = pos.is_some_and(|p| p >= bar.t0 && p < bar.t1);
-                                    let (fill, ink) = if on {
-                                        (ACCENT, Color32::WHITE)
-                                    } else if here {
-                                        (theme::ACCENT_TINT, theme::TEXT)
-                                    } else {
-                                        (theme::RAISED, theme::TEXT2)
-                                    };
-                                    egui::Frame::new().fill(fill).corner_radius(8).inner_margin(egui::Margin::symmetric(12, 6)).show(
-                                        ui,
-                                        |ui| {
-                                            ui.set_min_width(54.0);
-                                            ui.label(theme::bold(txt, 15.0).color(ink));
-                                        },
-                                    );
-                                }
-                            }
-                            ui.end_row();
-                        }
-                    });
-                });
-                ui.add_space(12.0);
-                let wide = ui.available_width() > 760.0;
-                let left = |ui: &mut Ui| {
-                    if let Some(s) = lesson.strum.first() {
-                        theme::card().show(ui, |ui| {
-                            ui.set_width(ui.available_width());
-                            ui.label(theme::eyebrow("Strum"));
-                            ui.add_space(4.0);
-                            // one cell per slot, stroke over count; sized to fit the card, and wrapping
-                            // by the bar rather than spilling under the next column when it cannot
-                            let n = s.slots.len().max(1) as f32;
-                            let cell = (ui.available_width() / n).clamp(24.0, 40.0);
-                            ui.horizontal_wrapped(|ui| {
-                                ui.spacing_mut().item_spacing.x = 0.0;
-                                for (k, x) in s.slots.iter().enumerate() {
-                                    let (t, col) = if x.is_empty() { ("·", theme::TEXT3) } else { (x.as_str(), theme::TEXT) };
-                                    let count = s.count.get(k).map_or("", String::as_str);
-                                    ui.allocate_ui_with_layout(egui::vec2(cell, 44.0), egui::Layout::top_down(egui::Align::Min), |ui| {
-                                        ui.set_width(cell);
-                                        ui.label(theme::bold(t, 20.0).color(col));
-                                        ui.label(RichText::new(count).size(12.5).color(theme::TEXT3));
-                                    });
-                                }
-                            });
-                        });
-                        ui.add_space(12.0);
-                    }
-                    let vocab: Vec<String> = lesson
-                        .vocab
-                        .iter()
-                        .map(|c| format!("{}  {}  ·  {}  ·  {:.0}% of the time", c.name, c.numeral, c.role, c.share * 100.0))
-                        .collect();
-                    theme::list_card(ui, "The chords", &vocab);
-                };
-                let mnem: Vec<String> = lesson.mnemonics.iter().map(|m| format!("{}: {}", m.label, m.text)).collect();
-                let right = |ui: &mut Ui| {
-                    for (k, (t, items)) in [("What is going on", &lesson.overview), ("To remember it", &mnem), ("Drills", &lesson.drills)]
-                        .into_iter()
-                        .enumerate()
-                    {
-                        if k > 0 && !items.is_empty() {
-                            ui.add_space(12.0);
-                        }
-                        theme::list_card(ui, t, items);
-                    }
-                };
-                if wide {
-                    ui.columns(2, |c| {
-                        left(&mut c[0]);
-                        right(&mut c[1]);
-                    });
-                } else {
-                    left(ui);
-                    ui.add_space(12.0);
-                    right(ui);
-                }
-            }
-        }
-        if sep_now {
-            self.start_separation();
-        }
-        if flip_story {
-            self.story_open = !self.story_open;
-        }
-        match ask {
-            Some(BeatAsk::Count(p)) => self.set_pace(p),
-            Some(BeatAsk::Model) => self.want_beat(),
-            None => {}
-        }
-        if let Some(v) = pick_voice {
-            self.set_voice(v);
-        }
-        if let Some(v) = set_view {
-            self.show_neck = true;
-            self.neck_view = v;
-            self.save_prefs();
-        }
-        if let Some(l) = set_labels {
-            self.labels = l;
-        }
-        if let Some(shown) = set_shown {
-            (self.motion_on, self.hand_on) = shown;
-            self.save_prefs();
-        }
-    }
-
-    fn transport(&mut self, ui: &mut Ui) {
-        let playing = self.playing();
-        let (from, to, label) = self.region();
-        let pos = self.pos();
-        let secs = self.track.as_ref().map_or(0.0, |t| t.secs());
-        let segs = self.segments();
-        let sel = (!self.whole).then(|| self.sel[idx(self.part)]);
-        if let Some(k) = draw::timeline(ui, secs, &segs, sel, (from, to), pos) {
-            let i = idx(self.part);
-            self.sel[i] = k;
-            self.whole = false;
-            if playing {
-                self.play_region(false);
-            }
-        }
-        ui.add_space(8.0);
-        ui.horizontal(|ui| {
-            if theme::play_button(ui, playing, self.track.is_some())
-                .on_hover_text(if playing { "Stop (Space)" } else { "Play (Space)" })
-                .clicked()
-            {
-                self.toggle_play();
-            }
-            ui.add_space(2.0);
-            ui.vertical(|ui| {
-                ui.set_width(150.0);
-                ui.spacing_mut().item_spacing.y = 1.0;
-                ui.add(egui::Label::new(theme::bold(&label, 14.0)).truncate());
-                ui.label(
-                    RichText::new(match pos {
-                        Some(p) if p < from => "count-in…".to_string(),
-                        Some(p) => format!("{} / {}", fmt_time(p - from), fmt_time(to - from)),
-                        None => fmt_time(to - from),
-                    })
-                    .size(12.5)
-                    .color(theme::TEXT3),
-                );
-            });
-            theme::group(ui, |ui| {
-                if theme::chip(ui, false, "◀").on_hover_text("Previous phrase (← or Page Up)").clicked() {
-                    self.step(-1);
-                }
-                if theme::chip(ui, false, "▶").on_hover_text("Next phrase (→ or Page Down)").clicked() {
-                    self.step(1);
-                }
-            });
-            theme::group(ui, |ui| {
-                if theme::chip(ui, self.looped, "Loop").on_hover_text("Play it again and again (L)").clicked() {
-                    self.looped = !self.looped;
-                }
-                if theme::chip(ui, self.whole, "Whole track").on_hover_text("Play along from start to end (W)").clicked() {
-                    self.whole = !self.whole;
-                    if playing {
-                        self.play_region(false);
-                    }
-                }
-            });
-            theme::group(ui, |ui| {
-                if theme::chip(ui, false, "−").on_hover_text("Slower (−)").clicked() {
-                    self.bump_speed(-0.05);
-                }
-                ui.menu_button(theme::bold(format!("{:.0}%", self.speed * 100.0), 14.5), |ui| {
-                    for pct in [40, 50, 60, 70, 75, 80, 90, 100] {
-                        if ui.selectable_label((self.speed * 100.0).round() as i32 == pct, format!("{pct}%")).clicked() {
-                            self.bump_speed(pct as f32 / 100.0 - self.speed);
-                            ui.close();
-                        }
-                    }
-                })
-                .response
-                .on_hover_text("Speed. The pitch stays the same.");
-                if theme::chip(ui, false, "+").on_hover_text("Faster (+)").clicked() {
-                    self.bump_speed(0.05);
-                }
-            });
-            theme::group(ui, |ui| {
-                if theme::chip(ui, self.count_in, "Count-in").on_hover_text("One bar of clicks first (C)").clicked() {
-                    self.count_in = !self.count_in;
-                }
-                if theme::chip(ui, self.metronome, "Click").on_hover_text("Metronome (M)").clicked() {
-                    self.metronome = !self.metronome;
-                    self.cmd(Cmd::Metronome(self.metronome));
-                }
-            });
-            // short on the button (the transport is crowded); the menu gives the full names
-            let sound = format!("Sound: {} ▾", self.mix_mode().map_or("Custom", |m| m.short()));
-            ui.menu_button(sound, |ui| self.mixer(ui))
-                .response
-                .on_hover_text("What you hear: the original recording, your part brought forward, or the band without you");
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let rec = if self.take.is_some() { "■  Stop take" } else { "●  Play along and score" };
-                if ui
-                    .add_enabled(self.study().is_some(), theme::secondary(rec).min_size(egui::vec2(0.0, 36.0)))
-                    .on_hover_text("Plays the section once with a count-in while listening to you, then scores every note (R)")
-                    .clicked()
-                {
-                    if self.take.is_some() {
-                        self.stop();
-                        self.finish_take();
-                    } else {
-                        self.start_take();
-                    }
-                }
-            });
-        });
-        self.live_row(ui);
-    }
-
-    /// The preset the current levels match, if any.
-    fn mix_mode(&self) -> Option<MixMode> {
-        let stems = self.stems.is_some();
-        [MixMode::Original, MixMode::Focus, MixMode::WithoutMe].into_iter().find(|m| m.mix(self.part, stems).is_some_and(|x| x == self.mix))
-    }
-
-    fn mixer(&mut self, ui: &mut Ui) {
-        ui.set_min_width(340.0);
-        let mut changed = false;
-        let stems = self.stems.is_some();
-        let now = self.mix_mode();
-        for m in [MixMode::Original, MixMode::Focus, MixMode::WithoutMe] {
-            let preset = m.mix(self.part, stems);
-            let r = ui.add_enabled(
-                preset.is_some(),
-                egui::Button::selectable(now == Some(m), RichText::new(m.name()).strong()).min_size(egui::vec2(330.0, 0.0)),
-            );
-            let r = r.on_disabled_hover_text("Press Separate stems in the top bar first");
-            ui.label(RichText::new(m.help(stems)).weak());
-            if r.clicked()
-                && let Some(x) = preset
-            {
-                self.mix = x;
-                changed = true;
-            }
-            ui.add_space(2.0);
-        }
-        if self.track.as_ref().is_some_and(|t| t.example.is_some()) {
-            ui.label(
-                RichText::new("The example's recording is itself synthesised, so Original and Focus sound alike. Open a real song to hear the difference.")
-                    .color(WARN),
-            );
-        }
-        ui.add_space(4.0);
-        ui.label(theme::eyebrow("Levels"));
-        ui.separator();
-        if stems {
-            for (k, name) in STEMS.iter().enumerate() {
-                let mine = k == stem_of(self.part);
-                changed |= ui
-                    .add(egui::Slider::new(&mut self.mix.stems[k], 0.0..=1.5).fixed_decimals(2).text(if mine {
-                        format!("{name} (your part)")
-                    } else {
-                        name.to_string()
-                    }))
-                    .changed();
-            }
-        } else {
-            changed |= ui.add(egui::Slider::new(&mut self.mix.track, 0.0..=1.2).fixed_decimals(2).text("Track")).changed();
-            ui.label(RichText::new("Separate the stems to mix each instrument on its own.").weak());
-        }
-        let has_guide = self.guides[idx(self.part)].is_some();
-        changed |= ui
-            .add_enabled(has_guide, egui::Slider::new(&mut self.mix.guide, 0.0..=1.2).fixed_decimals(2).text("Synth guide"))
-            .on_hover_text("The decoded part, played by a synth in time with the track")
-            .changed();
-        if changed {
-            self.push_gains();
-        }
-    }
-
-    fn live_row(&mut self, ui: &mut Ui) {
-        if self.calib.is_some() || (self.input.is_none() && self.score.is_none() && !self.scoring) {
-            return;
-        }
-        ui.horizontal_wrapped(|ui| {
-            if self.input.is_some() {
-                let (rect, _) = ui.allocate_exact_size(egui::vec2(90.0, 8.0), egui::Sense::hover());
-                ui.painter().rect_filled(rect, 3.0, ui.visuals().faint_bg_color);
-                let mut lv = rect;
-                lv.set_width(rect.width() * (self.level * 6.0).min(1.0));
-                ui.painter().rect_filled(lv, 3.0, if self.level > 0.15 { ACCENT } else { GOOD });
-                let live: Vec<f32> = self.live.iter().copied().collect();
-                let heard = live::detect(&live, self.live_rate as f64);
-                let expected = self.pos().and_then(|t| {
-                    self.study()
-                        .and_then(|s| s.tr().notes.iter().find(|n| t >= n.t && t < n.t + n.d.max(0.1)).map(|n| (n.p, n.string, n.fret)))
-                });
-                if let Some((p, s, f)) = expected {
-                    let where_ = match (s, f) {
-                        (Some(s), Some(f)) => format!(" (string {}, fret {f})", string_no(s, self.study())),
-                        _ => String::new(),
-                    };
-                    ui.label(RichText::new(format!("Play {}{where_}", live::note_name(p))).size(16.0).strong());
-                    if let Some(h) = heard {
-                        let r = h.round() as i32;
-                        let (txt, col) = if r == p {
-                            ("✓", GOOD)
-                        } else if (r - p) % 12 == 0 {
-                            ("octave", WARN)
-                        } else {
-                            ("✗", ACCENT)
-                        };
-                        ui.label(RichText::new(format!("You: {} {txt}", live::note_name(r))).size(16.0).color(col));
-                    }
-                } else if let Some(h) = heard {
-                    ui.label(RichText::new(format!("You: {}", live::note_name(h.round() as i32))).size(16.0));
-                } else {
-                    ui.label(RichText::new("Listening…").weak());
-                }
-            }
-            if self.scoring {
-                ui.spinner();
-                ui.label("Scoring your take…");
-            }
-            if let Some((p, s)) = &self.score
-                && *p == self.part
-            {
-                ui.separator();
-                ui.label(RichText::new(format!("{} · {}", s.grade, s.score)).size(20.0).strong().color(if s.score >= 80 {
-                    GOOD
-                } else if s.score >= 50 {
-                    WARN
-                } else {
-                    ACCENT
-                }));
-                ui.label(format!(
-                    "{} of {} right · {} off time · {} wrong · {} missed · timing {:+.0} ms",
-                    s.hits, s.expected, s.off_time, s.wrong, s.missed, s.timing_mean_ms
-                ));
-                ui.label(RichText::new(&s.tip).italics());
-            }
-        });
+        let windows = [&mut self.show_licences, &mut self.show_update, &mut self.show_keys, &mut self.show_settings];
+        windows.into_iter().any(std::mem::take)
     }
 
     fn dialogs(&mut self, ctx: &egui::Context) {
@@ -2332,13 +1844,20 @@ impl App {
             });
         self.show_settings = open;
         let mut upd = self.show_update;
-        egui::Window::new("Update").open(&mut upd).collapsible(false).resizable(false).show(ctx, |ui| self.update_window(ui));
+        let middle = (egui::Align2::CENTER_CENTER, egui::Vec2::ZERO);
+        egui::Window::new("Update")
+            .open(&mut upd)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(middle.0, middle.1)
+            .show(ctx, |ui| self.update_window(ui));
         self.show_update = upd && self.update.is_some();
         let mut calib_open = self.show_calib;
         egui::Window::new("Measure your latency")
             .open(&mut calib_open)
             .collapsible(false)
             .resizable(false)
+            .anchor(middle.0, middle.1)
             .show(ctx, |ui| self.calib_window(ui));
         if !calib_open {
             // closed with ×: stop any measurement under way
@@ -2347,31 +1866,40 @@ impl App {
         // "Use" closes the window from inside, so both must still agree it is open
         self.show_calib &= calib_open;
         let mut keys = self.show_keys;
-        egui::Window::new("Shortcuts").open(&mut keys).collapsible(false).resizable(false).show(ctx, |ui| {
-            egui::Grid::new("keys").spacing([18.0, 6.0]).show(ui, |ui| {
-                for (k, t) in [
-                    ("Space", "Play or stop"),
-                    ("← →  or  Page Up / Down", "Previous or next phrase (pedals send Page Up/Down)"),
-                    ("−  +  or  [  ]", "Slower or faster, 5% at a time"),
-                    ("1  2  3", "Solo, rhythm or bass"),
-                    ("L", "Loop"),
-                    ("W", "Whole track or the phrase"),
-                    ("C", "Count-in"),
-                    ("M", "Metronome click"),
-                    ("V", "Neck: across, upright or player's eye"),
-                    ("H", "Left-handed neck (mirrored)"),
-                    ("S", "Moving strings on or off"),
-                    ("F", "The fretting hand on or off"),
-                    ("R", "Play along and score (again to stop)"),
-                    ("Esc", "Stop"),
-                    ("Ctrl/Cmd+O", "Open a track"),
-                ] {
-                    ui.label(RichText::new(k).monospace().strong());
-                    ui.label(t);
-                    ui.end_row();
-                }
+        egui::Window::new("Shortcuts")
+            .open(&mut keys)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 60.0))
+            .show(ctx, |ui| {
+                ui.spacing_mut().interact_size.y = 20.0;
+                egui::ScrollArea::vertical().max_height(tall).min_scrolled_height(tall).show(ui, |ui| {
+                    egui::Grid::new("keys").spacing([18.0, 6.0]).show(ui, |ui| {
+                        for (k, t) in [
+                            ("Space", "Play from the playhead to the end of the song, or pause"),
+                            ("← →  or  Page Up / Down", "A phrase back or ahead (a page-turner pedal works too)"),
+                            ("Home", "Back to the start of the song"),
+                            ("−  +  or  [  ]", "Slower or faster, 5% at a time"),
+                            ("1  2  3", "Solo, rhythm or bass"),
+                            ("L", "Repeat the phrase, or go on to the end"),
+                            ("C", "Count-in"),
+                            ("M", "Metronome click"),
+                            ("V", "Neck: across, upright or player's eye"),
+                            ("H", "Left-handed neck (mirrored)"),
+                            ("S", "Moving strings on or off"),
+                            ("F", "The fretting hand on or off"),
+                            ("R", "Play along with this phrase and get a score (again to stop)"),
+                            ("Shift+R", "Play along from here to the end"),
+                            ("Esc", "Close what is open, or stop"),
+                            ("Ctrl/Cmd+O", "Open a track"),
+                        ] {
+                            ui.label(RichText::new(k).monospace().strong());
+                            ui.label(t);
+                            ui.end_row();
+                        }
+                    });
+                });
             });
-        });
         self.show_keys = keys;
         let mut lic = self.show_licences;
         egui::Window::new("Licences, in plain words")
@@ -2390,16 +1918,21 @@ impl App {
     }
 
     fn settings(&mut self, ui: &mut Ui) {
+        const NAME: f32 = 70.0;
+        const WIDE: f32 = 330.0;
         ui.label(theme::h2("Sound"));
         let outs = audio_io::device_names(false);
         let cur = self.out.as_ref().map_or("none".to_string(), |o| format!("{} ({} Hz)", o.device, o.rate));
         let mut pick_out = None;
-        egui::ComboBox::from_label("Output").selected_text(cur).show_ui(ui, |ui| {
-            for n in outs {
-                if ui.selectable_label(self.out_name.as_deref() == Some(n.as_str()), &n).clicked() {
-                    pick_out = Some(n);
+        theme::setting(ui, NAME, "Output", |ui| {
+            let menu = egui::ComboBox::from_id_salt("output").width(WIDE).selected_text(cur).show_ui(ui, |ui| {
+                for n in outs {
+                    if ui.selectable_label(self.out_name.as_deref() == Some(n.as_str()), &n).clicked() {
+                        pick_out = Some(n);
+                    }
                 }
-            }
+            });
+            menu.response
         });
         if let Some(n) = pick_out {
             self.out_name = Some(n);
@@ -2407,15 +1940,23 @@ impl App {
             self.save_prefs();
         }
         let ins = audio_io::device_names(true);
-        let cur = self.input.as_ref().map_or("opens when you play along".to_string(), |i| format!("{} ({} Hz)", i.device, i.rate));
+        let cur = match (&self.input, &self.in_name) {
+            (Some(i), _) => format!("{} ({} Hz)", i.device, i.rate),
+            (None, Some(n)) => n.clone(),
+            (None, None) => "The system's default".to_string(),
+        };
         let mut pick_in = None;
-        egui::ComboBox::from_label("Input (your instrument or microphone)").selected_text(cur).show_ui(ui, |ui| {
-            for n in ins {
-                if ui.selectable_label(self.in_name.as_deref() == Some(n.as_str()), &n).clicked() {
-                    pick_in = Some(n);
+        theme::setting(ui, NAME, "Input", |ui| {
+            let menu = egui::ComboBox::from_id_salt("input").width(WIDE).selected_text(cur).show_ui(ui, |ui| {
+                for n in ins {
+                    if ui.selectable_label(self.in_name.as_deref() == Some(n.as_str()), &n).clicked() {
+                        pick_in = Some(n);
+                    }
                 }
-            }
+            });
+            menu.response
         });
+        ui.label(RichText::new("Your instrument or microphone. It opens when you play along.").weak());
         if let Some(n) = pick_in {
             self.in_name = Some(n);
             self.input = None;
@@ -2428,8 +1969,9 @@ impl App {
             ui.colored_label(WARN, e);
         }
         ui.add_space(6.0);
-        ui.horizontal(|ui| {
-            if ui.add(egui::Slider::new(&mut self.latency_ms, 0.0..=400.0).suffix(" ms").text("Latency")).changed() {
+        theme::setting(ui, NAME, "Latency", |ui| {
+            let slider = ui.add(egui::Slider::new(&mut self.latency_ms, 0.0..=400.0).suffix(" ms"));
+            if slider.changed() {
                 self.latency_measured = false;
                 self.save_prefs();
             }
@@ -2437,6 +1979,7 @@ impl App {
                 self.show_calib = true;
                 self.calib_result = None;
             }
+            slider
         });
         ui.label(
             RichText::new(if self.latency_measured {
@@ -2446,29 +1989,18 @@ impl App {
             })
             .weak(),
         );
-        ui.add_space(10.0);
-        ui.separator();
-        ui.add_space(4.0);
-        ui.label(theme::h2("Your instrument"));
-        if ui.checkbox(&mut self.lefty, "Left-handed").changed() {
+        theme::section(ui, "Your instrument");
+        if theme::check(ui, &mut self.lefty, "Left-handed").changed() {
             self.save_prefs();
         }
         ui.label(RichText::new("Mirrors every neck view, so the neck looks like the one in your hands. Shortcut: H.").weak());
-        ui.add_space(10.0);
-        ui.separator();
-        ui.add_space(4.0);
-        ui.label(theme::h2("Privacy"));
+        theme::section(ui, "Privacy");
         ui.label(
             "Tracks, takes and analyses never leave this computer. Woodshed goes online only to download a model after you agree, and to check for updates if you allow it.",
         );
-        ui.add_space(10.0);
-        ui.add_space(10.0);
-        ui.separator();
-        ui.add_space(4.0);
-        ui.label(theme::h2("Updates"));
+        theme::section(ui, "Updates");
         let mut auto = self.check_updates == Some(true);
-        if ui
-            .checkbox(&mut auto, "Check for a new version when Woodshed starts")
+        if theme::check(ui, &mut auto, "Check for a new version when Woodshed starts")
             .on_hover_text("One request to GitHub for the latest version number. Nothing about you or your music is sent.")
             .changed()
         {
@@ -2488,11 +2020,7 @@ impl App {
         if let Some(st) = &self.update_status {
             ui.label(RichText::new(st).weak());
         }
-        ui.add_space(10.0);
-        ui.add_space(10.0);
-        ui.separator();
-        ui.add_space(4.0);
-        ui.label(theme::h2("Your data"));
+        theme::section(ui, "Your data");
         let dirs = session::own_dirs();
         ui.label(format!(
             "Settings and downloaded models take {} on this computer. Uninstalling the app leaves them, so remove them here first if you are done with Woodshed.",
@@ -2526,11 +2054,7 @@ impl App {
         } else if ui.add_enabled(self.data_size > 0, egui::Button::new("Remove my data…")).clicked() {
             self.confirm_remove = true;
         }
-        ui.add_space(10.0);
-        ui.add_space(10.0);
-        ui.separator();
-        ui.add_space(4.0);
-        ui.label(theme::h2("Licences"));
+        theme::section(ui, "Licences");
         ui.label("Woodshed is free for personal, noncommercial use, and stands on work other people share.");
         if ui.button("What you may do, and whose work this is…").clicked() {
             self.show_licences = true;
@@ -2554,240 +2078,6 @@ fn string_no(s: usize, study: Option<&Study>) -> usize {
     n - s
 }
 
-/// Cards in two columns when there is room, one under the other when not.
-/// The solo's other lines: Guitar 2 of a twin-guitar harmony, and the left and right guitars when
-/// two guitars panned apart play different parts. Which to study, and what was heard. Returns the
-/// reader's pick (0 = the solo as heard).
-fn voice_switch(ui: &mut Ui, g1: &Transcription, voices: &[(String, Box<Study>)], current: usize, sides: bool) -> Option<usize> {
-    let mut pick = None;
-    let twin = voices.iter().position(|v| v.0.starts_with("Guitar 2"));
-    theme::card().stroke(egui::Stroke::new(1.0, theme::ACCENT_TINT)).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.horizontal_wrapped(|ui| {
-            ui.label(theme::eyebrow("Two guitars"));
-            ui.add_space(6.0);
-            theme::group(ui, |ui| {
-                let main = if twin.is_some() { "Guitar 1 · upper line" } else { "Both sides" };
-                if theme::chip(ui, current == 0, main).clicked() {
-                    pick = Some(0);
-                }
-                for (k, (label, _)) in voices.iter().enumerate() {
-                    if theme::chip(ui, current == k + 1, label).clicked() {
-                        pick = Some(k + 1);
-                    }
-                }
-            });
-        });
-        ui.add_space(4.0);
-        if let Some(t) = twin {
-            let g2 = voices[t].1.tr();
-            // how far apart they play, by the commonest interval between the lines
-            let mut gaps: Vec<i32> =
-                g2.notes.iter().filter_map(|n| g1.notes.iter().find(|m| (m.t - n.t).abs() < 0.01).map(|m| m.p - n.p)).collect();
-            gaps.sort_unstable();
-            let common = gaps.get(gaps.len() / 2).copied().unwrap_or(4);
-            let apart = match common {
-                3 | 4 => "a third",
-                8 | 9 => "a sixth",
-                _ => "an interval",
-            };
-            ui.label(RichText::new(format!(
-                "A second guitar plays in harmony, {apart} below, in {} notes of this solo: the twin-lead sound. Learn either line; with a friend, play both.",
-                g2.notes.len()
-            )).color(theme::TEXT2));
-        }
-        if sides {
-            ui.label(
-                RichText::new(
-                    "Two guitars play different parts, one in each speaker. Heard together they blur, so each side is also worked out on its own: pick the left or the right guitar to learn its part exactly.",
-                )
-                .color(theme::TEXT2),
-            );
-        }
-    });
-    pick
-}
-
-/// The song's chords: always one line (key and progression), and on request the plain-English
-/// story, what this part does over it, and the theory for the curious. Returns true when the
-/// reader asks to open or close it.
-fn song_card(ui: &mut Ui, st: &woodshed_core::song::SongStory, open: bool) -> bool {
-    let mut flip = false;
-    theme::card().show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.horizontal_wrapped(|ui| {
-            ui.label(theme::eyebrow("The song's chords"));
-            ui.add_space(6.0);
-            ui.label(theme::bold(&st.key, 16.0));
-            ui.add_space(10.0);
-            for (k, c) in st.chords.iter().enumerate() {
-                if k > 0 {
-                    ui.label(RichText::new("→").color(theme::TEXT3));
-                }
-                theme::tag(ui, c.clone());
-            }
-            if st.reps > 1 {
-                ui.label(theme::meta(format!("× {}", st.reps)));
-            }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if theme::chip(ui, open, if open { "Hide ▴" } else { "Explain ▾" })
-                    .on_hover_text("What these chords do, in plain words")
-                    .clicked()
-                {
-                    flip = true;
-                }
-            });
-        });
-        if !open {
-            return;
-        }
-        ui.add_space(6.0);
-        ui.label(RichText::new(&st.key_feel).color(theme::TEXT2));
-        ui.label(&st.story);
-        if let Some(k) = &st.known {
-            ui.label(RichText::new(k).color(theme::TEXT2));
-        }
-        if let Some(c) = &st.caution {
-            ui.add_space(4.0);
-            ui.colored_label(WARN, c);
-        }
-        ui.add_space(8.0);
-        ui.label(theme::eyebrow("Your job over these chords"));
-        for j in &st.job {
-            ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("•").color(theme::ACCENT));
-                ui.label(j);
-            });
-        }
-        ui.add_space(4.0);
-        egui::CollapsingHeader::new(RichText::new("The theory").color(theme::TEXT2)).id_salt("song-theory").show(ui, |ui| {
-            for t in &st.theory {
-                ui.label(RichText::new(t).color(theme::TEXT2));
-            }
-        });
-    });
-    flip
-}
-
-fn two_columns(ui: &mut Ui, left: &[(&str, &Vec<String>)], right: &[(&str, &Vec<String>)]) {
-    let stack = |ui: &mut Ui, cards: &[(&str, &Vec<String>)]| {
-        let mut first = true;
-        for (t, items) in cards {
-            if items.is_empty() {
-                continue;
-            }
-            if !first {
-                ui.add_space(12.0);
-            }
-            first = false;
-            theme::list_card(ui, t, items);
-        }
-    };
-    let any = |cards: &[(&str, &Vec<String>)]| cards.iter().any(|(_, v)| !v.is_empty());
-    if !any(left) || !any(right) {
-        stack(ui, left);
-        stack(ui, right);
-    } else if ui.available_width() > 760.0 {
-        ui.columns(2, |c| {
-            stack(&mut c[0], left);
-            stack(&mut c[1], right);
-        });
-    } else {
-        stack(ui, left);
-        ui.add_space(12.0);
-        stack(ui, right);
-    }
-}
-
-/// View, moving strings, the hand and (for single notes) labels, as chip groups.
-fn neck_toolbar(
-    ui: &mut Ui,
-    view: draw::NeckView,
-    (motion_on, hand_on): (bool, bool),
-    labels: Option<Labels>,
-    set_view: &mut Option<draw::NeckView>,
-    set_shown: &mut Option<(bool, bool)>,
-    set_labels: &mut Option<Labels>,
-) {
-    theme::group(ui, |ui| {
-        use draw::NeckView::*;
-        for (v, label, help) in [
-            (Across, "Across", "Flat, nut on the left, like the tab (V)"),
-            (Upright, "Upright", "Standing up, nut at the top: the guitar held up in front of you, as in chord charts (V)"),
-            (Player, "Player's eye", "The neck as you see it looking down at your guitar (V)"),
-        ] {
-            if theme::chip(ui, view == v, label).on_hover_text(help).clicked() {
-                *set_view = Some(v);
-            }
-        }
-    });
-    theme::group(ui, |ui| {
-        if theme::chip(ui, motion_on, if motion_on { "✓ Moving strings" } else { "Moving strings" })
-            .on_hover_text("While it plays, the strings ring, bend, slide, get tapped and strummed the way the part is played (S)")
-            .clicked()
-        {
-            *set_shown = Some((!motion_on, hand_on));
-        }
-        if theme::chip(ui, hand_on, if hand_on { "✓ Hand" } else { "Hand" })
-            .on_hover_text("The fretting hand: where it sits, and which finger plays each note. Hide it to read the labels underneath (F)")
-            .clicked()
-        {
-            *set_shown = Some((motion_on, !hand_on));
-        }
-    });
-    if let Some(l) = labels {
-        theme::group(ui, |ui| {
-            if theme::chip(ui, l == Labels::Degrees, "Degrees").clicked() {
-                *set_labels = Some(Labels::Degrees);
-            }
-            if theme::chip(ui, l == Labels::Names, "Note names").clicked() {
-                *set_labels = Some(Labels::Names);
-            }
-        });
-    }
-}
-
-fn neck_dots(tr: &Transcription, lesson: &woodshed_core::lesson::Lesson, sel: usize, labels: Labels, pos: Option<f64>) -> Vec<Dot> {
-    let Some(ph) = lesson.phrases.get(sel) else { return vec![] };
-    let t = &lesson.tuning;
-    let key = ph.key.as_ref().unwrap_or(&lesson.key);
-    let tonic = key.tonic as i32;
-    let lyd = key.home.id == "lydian";
-    let mut seen: HashMap<(usize, i32), Dot> = HashMap::new();
-    for (k, &i) in ph.note_idx.iter().enumerate() {
-        let n = &tr.notes[i];
-        let (Some(s), Some(f)) = (n.string, n.fret) else { continue };
-        let active = pos.is_some_and(|p| p >= n.t && p < n.t + n.d.max(0.08));
-        if let Some(d) = seen.get_mut(&(s, f)) {
-            d.active |= active;
-            continue;
-        }
-        let label = match labels {
-            Labels::Degrees => ph.degrees.get(k).cloned().unwrap_or_default(),
-            Labels::Names => ph.names.get(k).cloned().unwrap_or_default(),
-        };
-        let root = n.p.rem_euclid(12) == tonic;
-        seen.insert((s, f), Dot { s, f, label, kind: if root { DotKind::Root } else { DotKind::Play }, active });
-    }
-    let steps: Vec<i32> = scale_by_id(&ph.scale.id).steps.iter().map(|x| (ph.scale.root as i32 + x).rem_euclid(12)).collect();
-    let (lo, hi) = (ph.position.lo, ph.position.hi);
-    for (s, open) in t.strings.iter().enumerate() {
-        for f in (lo - 1).max(0)..=(hi + 1) {
-            let p = open + f;
-            let q = p.rem_euclid(12);
-            if !steps.contains(&q) || seen.contains_key(&(s, f)) || (f == 0 && lo > 2) {
-                continue;
-            }
-            let label = match labels {
-                Labels::Degrees => DEG[(q - tonic).rem_euclid(12) as usize].replace("♭5", if lyd { "♯4" } else { "♭5" }),
-                Labels::Names => spell(p as f64, key.tonic, key.quality, false, lyd),
-            };
-            seen.insert((s, f), Dot { s, f, label, kind: if q == tonic { DotKind::GhostRoot } else { DotKind::Ghost }, active: false });
-        }
-    }
-    seen.into_values().collect()
-}
-
 /// Song times and accents of clicks.
 type Clicks = Vec<(f64, bool)>;
 
@@ -2799,22 +2089,36 @@ fn at_pace(tr: &Transcription, pace: Pace) -> Transcription {
     tr
 }
 
-/// The count-in and the metronome for a region. Both are the song's own beats: the count-in
-/// runs the grid backwards from the first beat of the region, so it leads into the music in
-/// time wherever the phrase happens to start, and its accents are the real bar lines.
-fn clicks_for(g: &woodshed_core::types::BeatGrid, from: f64, to: f64) -> (Clicks, Clicks) {
+/// Whether beat `k` starts a bar.
+fn is_downbeat(g: &woodshed_core::types::BeatGrid, k: i64) -> bool {
     let bpb = if g.beats_per_bar == 0 { 4 } else { g.beats_per_bar } as i64;
-    let accent = |k: i64| (k - g.downbeat as i64).rem_euclid(bpb) == 0;
+    (k - g.downbeat as i64).rem_euclid(bpb) == 0
+}
+
+/// The song's beats, as clicks for the metronome.
+fn beats_of(g: &woodshed_core::types::BeatGrid) -> Clicks {
+    g.beats.iter().enumerate().map(|(k, &t)| (t, is_downbeat(g, k as i64))).collect()
+}
+
+/// One bar of clicks that leads into the song at `from`. It runs the song's own grid backwards
+/// from the first beat there, so it comes out in time wherever the phrase happens to start, and
+/// its accents are the real bar lines.
+fn count_in_for(g: &woodshed_core::types::BeatGrid, from: f64) -> Clicks {
+    let bpb = if g.beats_per_bar == 0 { 4 } else { g.beats_per_bar } as i64;
     let first = g.beats.iter().position(|&t| t >= from - 0.01);
     // the tempo where the region starts, not the song's average
     let near = first.unwrap_or(g.beats.len());
     let (a, b) = (near.saturating_sub(4), (near + 4).min(g.beats.len().saturating_sub(1)));
     let period = if b > a { (g.beats[b] - g.beats[a]) / (b - a) as f64 } else { 60.0 / g.bpm.max(30.0) };
     let (k0, t0) = first.map_or((0, from), |k| (k as i64, g.beats[k]));
-    let count = (1..=bpb).rev().map(|i| (t0 - i as f64 * period, accent(k0 - i))).collect();
-    let beats =
-        (g.beats.iter().enumerate()).filter(|&(_, &t)| t >= from - 0.01 && t < to).map(|(k, &t)| (t.max(from), accent(k as i64))).collect();
-    (count, beats)
+    (1..=bpb).rev().map(|i| (t0 - i as f64 * period, is_downbeat(g, k0 - i))).collect()
+}
+
+/// The phrase at song time `t` among `segs` (start, end): it comes on show just before its first
+/// note, or early, once the one before has died away.
+fn phrase_at(segs: &[(f64, f64)], t: f64) -> usize {
+    let Some(k) = segs.iter().rposition(|s| s.0 - BEFORE - 0.08 <= t) else { return 0 };
+    if t > segs[k].1 + AFTER + 0.2 && k + 1 < segs.len() { k + 1 } else { k }
 }
 
 /// "120 BPM", or for a bar counted in eighths "7/8 (2+2+3) · ♪ = 360".
@@ -2839,13 +2143,26 @@ mod tests {
     fn the_count_in_leads_into_the_songs_own_beat() {
         // 120 BPM, bars from beat 2; the phrase starts 0.12 s before a beat, on beat 3 of the bar
         let g = BeatGrid::new(121.0, (0..40).map(|k| 0.1 + 0.5 * k as f64).collect(), 2, 4, 1.0);
-        let (count, beats) = clicks_for(&g, 5.98, 8.0);
+        let count = count_in_for(&g, 5.98);
         assert_eq!(count.len(), 4);
-        let all: Vec<(f64, bool)> = count.into_iter().chain(beats).collect();
+        let all: Vec<(f64, bool)> = count.into_iter().chain(beats_of(&g).into_iter().filter(|b| b.0 > 5.97 && b.0 < 8.0)).collect();
         for w in all.windows(2) {
             assert!((w[1].0 - w[0].0 - 0.5).abs() < 1e-9, "one steady pulse: {all:?}");
         }
         // beats 2, 6, 10, 14 are bar lines: 1.1, 3.1, 5.1, 7.1 s
         assert!(all.iter().all(|&(t, acc)| acc == (((t - 1.1) / 2.0 - ((t - 1.1) / 2.0).round()).abs() < 1e-6)), "{all:?}");
+    }
+
+    #[test]
+    fn the_phrase_on_show_is_the_one_at_the_playhead() {
+        let segs = [(1.0, 3.0), (3.1, 5.0), (9.0, 11.0)];
+        let at = |t: f64| phrase_at(&segs, t);
+        assert_eq!((at(0.0), at(1.5), at(2.85)), (0, 0, 0), "before the first phrase, it is coming up");
+        for (k, s) in segs.iter().enumerate() {
+            assert_eq!(at(s.0 - BEFORE), k, "picking a phrase shows that phrase");
+        }
+        assert_eq!((at(5.2), at(6.0)), (1, 2), "in a long rest, the next one");
+        assert_eq!(at(60.0), 2);
+        assert_eq!(phrase_at(&[], 1.0), 0);
     }
 }

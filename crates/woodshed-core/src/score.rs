@@ -12,6 +12,9 @@
 use serde::{Deserialize, Serialize};
 
 use crate::chords::chord_at_time;
+use crate::fretboard::tuning_by_id;
+use crate::song::clock_tenths;
+use crate::theory::Quality;
 use crate::transcribe::{TranscribeInput, transcribe};
 use crate::types::{Note, Part, Settings, Transcription};
 
@@ -28,11 +31,14 @@ pub struct TakeSetup {
     pub latency: f64,
     /// playback speed the take was played at (0.5 = half speed); expected times are stretched
     pub speed: f64,
+    /// the key the part is written in, so that chords go by the same names as in its chart
+    #[serde(default)]
+    pub key: Option<(usize, Quality)>,
 }
 
 impl Default for TakeSetup {
     fn default() -> Self {
-        TakeSetup { take_start: 0.0, from: 0.0, to: 0.0, latency: 0.0, speed: 1.0 }
+        TakeSetup { take_start: 0.0, from: 0.0, to: 0.0, latency: 0.0, speed: 1.0, key: None }
     }
 }
 
@@ -323,13 +329,15 @@ fn tip(s: &Score, song: &Transcription, speed: f64) -> String {
         let first = s.notes.iter().find(|x| matches!(x.verdict, Verdict::Wrong | Verdict::Octave));
         if let Some(x) = first {
             let e = &song.notes[x.idx];
+            // strings count from the lowest (0); players count from the highest (1)
+            let strings = tuning_by_id(&song.settings.tuning).strings.len();
             let at = match (e.string, e.fret) {
-                (Some(st), Some(f)) => format!(" (string {}, fret {f})", song_string_label(st)),
+                (Some(st), Some(f)) => format!(" (string {}, fret {f})", strings.saturating_sub(st)),
                 _ => String::new(),
             };
             let count = if s.wrong == 1 { "One wrong note".to_string() } else { format!("{} wrong notes", s.wrong) };
             let first = if s.wrong == 1 { "It" } else { "The first" };
-            return format!("{count}. {first} is at {:.1} s{at}: say the note names out loud as you play it slowly.", e.t);
+            return format!("{count}. {first} is at {}{at}: say the note names out loud as you play it slowly.", clock_tenths(e.t));
         }
     }
     if worst == time_loss || s.timing_mean_ms.abs() > 35.0 {
@@ -343,14 +351,11 @@ fn tip(s: &Score, song: &Transcription, speed: f64) -> String {
         return format!("Your timing wanders by ±{:.0} ms. Practise with the click at {slower}% until it locks.", s.timing_spread_ms);
     }
     if worst == extra_loss {
-        return format!("{} extra note(s) were heard. Mute the strings you are not playing with the side of your picking hand.", s.extra);
+        let heard = if s.extra == 1 { "One extra note was heard".to_string() } else { format!("{} extra notes were heard", s.extra) };
+        return format!("{heard}. Mute the strings you are not playing with the side of your picking hand.");
     }
-    format!("Missed {} notes. Loop the phrase at {slower}% until you get through it twice in a row.", s.missed)
-}
-
-fn song_string_label(st: usize) -> String {
-    // strings count from the lowest (0); players count from the highest (1)
-    format!("{}", 6usize.saturating_sub(st))
+    let missed = if s.missed == 1 { "Missed one note".to_string() } else { format!("Missed {} notes", s.missed) };
+    format!("{missed}. Repeat the phrase at {slower}% until you get through it twice in a row.")
 }
 
 /// Rhythm part: strum timing against the song's strums, and the chord heard at each change.
@@ -392,7 +397,8 @@ fn score_rhythm(song: &Transcription, take: &Transcription, setup: &TakeSetup) -
     let spans: Vec<_> = song_chords.iter().filter(|c| c.t >= setup.from && c.t < to).collect();
     let mut right = 0usize;
     let mut first_wrong: Option<(f64, String, Option<String>)> = None;
-    let label = |c: &crate::types::Chord| crate::chordlesson::chord_label(c, 0, crate::theory::Quality::Major);
+    let (tonic, quality) = setup.key.unwrap_or((0, Quality::Major));
+    let label = |c: &crate::types::Chord| crate::chordlesson::chord_label(c, tonic, quality);
     for c in &spans {
         // listen in the middle of the chord, latency removed
         let mid = to_take(c.t + c.d / 2.0) + setup.latency;
@@ -415,9 +421,10 @@ fn score_rhythm(song: &Transcription, take: &Transcription, setup: &TakeSetup) -
     } else if let Some((t, want, heard)) = first_wrong.filter(|_| chords_right < 0.9) {
         let heard = heard.unwrap_or_else(|| "no clear chord".to_string());
         format!(
-            "{} of {} chords sounded right. At {t:.1} s the chart says {want} and Woodshed heard {heard}: check that shape, then practise the change into it slowly.",
+            "{} of {} chords sounded right. At {} the chart says {want} and Woodshed heard {heard}: check that shape, then practise the change into it slowly.",
             right,
-            spans.len()
+            spans.len(),
+            clock_tenths(t)
         )
     } else if missed * 4 > exp_strums.len() {
         "Many strums were not heard. Keep your hand moving down and up all the time, and only touch the strings on the strokes that sound."

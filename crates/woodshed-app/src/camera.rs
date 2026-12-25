@@ -112,6 +112,16 @@ impl Camera {
     pub fn depth(&self, p: V3) -> f64 {
         dot(sub(p, self.eye), self.fwd)
     }
+
+    /// What is seen at a point of the picture: where the look meets the board's plane, how it goes
+    /// on from there for every millimetre of depth, and how deep that is.
+    pub fn look(&self, p: Pos2) -> (V3, V3, f64) {
+        let x = self.mirror.map_or(p.x, |m| m - p.x) as f64;
+        let (u, v) = ((x - self.at[0]) / self.zoom, (p.y as f64 - self.at[1]) / self.zoom);
+        let dir = add(self.fwd, add(mul(self.right, u), mul(self.down, v)));
+        let depth = -self.eye[2] / dir[2];
+        (add(self.eye, mul(dir, depth)), dir, depth)
+    }
 }
 
 #[cfg(test)]
@@ -152,6 +162,23 @@ mod tests {
         assert!(up.y < bass.y && ku > near);
         // the eye is at a distance a head can be at
         assert!((380.0..600.0).contains(&c.depth([100.0, 0.0, 0.0])));
+    }
+
+    #[test]
+    fn a_look_meets_the_board_where_the_board_appears() {
+        let n = Neck::of(6, false);
+        for lefty in [false, true] {
+            let c = Camera::new(&n, 100.0, 300.0, rect(), lefty);
+            for q in [[120.0, -20.0, 0.0], [200.0, 0.0, 0.0], [290.0, 21.0, 0.0]] {
+                let (hit, dir, depth) = c.look(c.place(q).0);
+                assert!(len(sub(hit, q)) < 0.01, "{q:?} {hit:?}");
+                assert!((depth - c.depth(q)).abs() < 0.01);
+                // it goes on straight behind the point: down through the board, away from the eye
+                assert!(dir[2] < 0.0 && dir[1] > 0.0);
+                let on = add(hit, mul(dir, 30.0));
+                assert!((c.place(on).0 - c.place(q).0).length() < 0.05 && (c.depth(on) - depth - 30.0).abs() < 1e-6);
+            }
+        }
     }
 
     #[test]

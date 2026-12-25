@@ -3,10 +3,12 @@
 //! interface and skipped notes. Each mistake must show up as itself, and nothing else.
 
 use woodshed_core::demo::{demo_strums, example_transcription};
-use woodshed_core::fretboard::tuning_by_id;
+use woodshed_core::fretboard::{assign_fingering, tuning_by_id};
 use woodshed_core::score::{TakeSetup, Verdict, score_take, transcribe_take};
+use woodshed_core::song::clock_tenths;
 use woodshed_core::strumsynth::{StrumRenderOptions, render_strums};
 use woodshed_core::synth::{RenderOptions, render_notes};
+use woodshed_core::theory::Quality;
 use woodshed_core::transcribe::ANALYSIS_SR;
 use woodshed_core::types::{Instrument, Note, Part, Transcription};
 
@@ -94,6 +96,17 @@ fn bass_take_scores() {
     let s = score_take(&song, &take_of(&song, &wrong), &setup);
     report("bass wrong", &s);
     assert!(s.wrong + s.missed >= 6, "{} wrong", s.wrong);
+
+    // wrong on the lowest string: a bass has four strings, so that is string 4
+    let mut song = song;
+    assign_fingering(&mut song.notes, &tuning_by_id("bass"));
+    let mut wrong = song.notes.clone();
+    wrong.iter_mut().filter(|n| n.string == Some(0)).for_each(|n| n.p += 4);
+    let s = score_take(&song, &take_of(&song, &wrong), &setup);
+    report("bass wrong on the low string", &s);
+    let first = &song.notes[s.notes.iter().find(|n| n.verdict == Verdict::Wrong).expect("a wrong note").idx];
+    let place = format!("{} (string 4, fret {})", clock_tenths(first.t), first.fret.unwrap());
+    assert!(s.tip.contains(&place), "expected {place} in the tip: {}", s.tip);
 }
 
 #[test]
@@ -116,4 +129,16 @@ fn rhythm_take_scores() {
     let s2 = score_take(&song, &transcribe_take(&x, &song), &TakeSetup::default());
     report("rhythm wrong chords", &s2);
     assert!(s2.chords_right.unwrap() <= s.chords_right.unwrap() - 0.2);
+
+    // the tip calls a chord what the chart calls it: the same one is C♯ in A major, D♭ in A♭ major
+    let (mut song, mut take) = (song.clone(), transcribe_take(&x, &song));
+    for c in song.chords.iter_mut().chain(take.chords.iter_mut()).flatten() {
+        c.root = (c.root + 8).rem_euclid(12);
+        c.bass = c.bass.map(|b| (b + 8).rem_euclid(12));
+    }
+    for (tonic, name) in [(9, "C♯"), (8, "D♭")] {
+        let s = score_take(&song, &take, &TakeSetup { key: Some((tonic, Quality::Major)), ..TakeSetup::default() });
+        report("rhythm, moved", &s);
+        assert!(s.tip.contains(&format!("the chart says {name} ")), "expected {name}: {}", s.tip);
+    }
 }

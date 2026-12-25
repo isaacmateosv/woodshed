@@ -54,11 +54,6 @@ pub fn detect(x: &[f32], sr: f64) -> Option<f64> {
     Some(69.0 + 12.0 * (f / 440.0).log2())
 }
 
-const NAMES: [&str; 12] = ["C", "C♯", "D", "E♭", "E", "F", "F♯", "G", "A♭", "A", "B♭", "B"];
-pub fn note_name(midi: i32) -> String {
-    format!("{}{}", NAMES[midi.rem_euclid(12) as usize], midi.div_euclid(12) - 1)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -81,7 +76,6 @@ mod tests {
             let got = detect(&pluck(f, sr), sr).expect("a pitch");
             assert!((got - midi).abs() < 0.1, "{midi}: got {got}");
         }
-        assert_eq!(note_name(64), "E4");
         assert!(detect(&vec![0.0; 9600], 48000.0).is_none());
     }
 }

@@ -13,6 +13,7 @@ mod hand;
 mod licences;
 mod live;
 mod motion;
+mod neck;
 mod session;
 mod stretch;
 mod theme;
@@ -23,7 +24,7 @@ fn main() -> eframe::Result {
         viewport: eframe::egui::ViewportBuilder::default()
             .with_title("Woodshed")
             .with_inner_size([1180.0, 820.0])
-            .with_min_inner_size([760.0, 560.0])
+            .with_min_inner_size([760.0, 640.0])
             .with_drag_and_drop(true)
             .with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon/256x256.png")).unwrap_or_default()),
         ..Default::default()

@@ -2,7 +2,7 @@
 //! and how it was set going. Pure and driven by song time, so the neck moves in step with the
 //! music, and in slow motion when the music is slowed down.
 //!
-//! The drawing ([`crate::draw::neck`]) turns this into motion that teaches:
+//! The drawing ([`crate::neck`]) turns this into motion that teaches:
 //! - a ringing string blurs from the fret that stops it to the bridge (its speaking length);
 //! - a bend pushes the string sideways at the finger, as far as the pitch rises;
 //! - a slide carries the finger along the string;

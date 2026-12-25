@@ -417,6 +417,12 @@ fn clock(t: f64) -> String {
     format!("{}:{:02}", s / 60, s % 60)
 }
 
+/// A place in the song to the tenth of a second, as the app shows it ("1:04.5").
+pub fn clock_tenths(t: f64) -> String {
+    let s = (t.max(0.0) * 10.0).round() / 10.0;
+    format!("{}:{:04.1}", (s / 60.0) as u64, s % 60.0)
+}
+
 fn key_name(tonic: usize, quality: Quality) -> String {
     format!("{} {}", tonic_name(tonic, quality), quality.as_str())
 }

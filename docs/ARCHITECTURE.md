@@ -134,11 +134,12 @@ one produces none, and keeps nine in ten of the hammer-ons and pull-offs the ear
 
 ### Turning the neck
 
-`draw::neck` draws in board coordinates (along the string from the nut, across from the low
-string) and maps them to the screen through four corners (`board_corners`). *Across*,
-*Upright* is only different corners, and *Player's eye* looks through a pinhole camera (`camera.rs`) at a neck of true dimensions; left-handed mirrors them. Labels,
-the strum arrow and the pull-off flick take their directions from the mapping, so every
-view and both hands come out right without special cases.
+`neck.rs` draws in board coordinates (along the string from the nut, across from the low
+string) and maps them to the screen through four corners. *Across* and *Upright* differ only in
+where the corners are; *Player's eye* looks through a pinhole camera (`camera.rs`) at a neck of
+true dimensions; left-handed mirrors them. Labels, the strum arrow and the pull-off flick take
+their directions from the mapping, so every view and both hands come out right without special
+cases.
 
 ## One key per song, told in plain words (`song.rs`)
 
@@ -374,6 +375,8 @@ The app is an egui window around the same core. Decoding, analysis, separation a
 - **One clock.** The audio callback owns playback. It renders at 44.1 kHz, and the UI only sends commands (play, stop, gains, click) over a lock-free channel and reads the position from atomics. A linear resampler adapts to the device's own rate.
 - **Sources, not a premixed buffer.** The mix (or the four stems) and the synth guide are cut at the same positions and summed in the callback. A gain change, such as *Focus* or a stem slider, is heard within one buffer, with no re-render. Old buffers are passed back to the UI thread to be freed, so the callback never deallocates.
 - **Count-in and click.** Clicks are scheduled in song time from the beat grid, with an accent on the downbeat, and stretched along with the music.
+- **One playhead.** Play goes from the playhead to the end of the song; *Repeat* gives the engine a stretch to go round in instead. Pausing leaves the playhead where the sound stopped. Whatever stops, jumps or goes round fades into what comes next, so nothing clicks.
+- **Runs.** Each press of play has its own number, and the engine reports its position and its end together with that number. The UI can then tell "this has ended" from "the engine has not got to it yet", which look the same in the atomics for a moment.
 
 ### Slower without lower (`stretch.rs`)
 
@@ -381,7 +384,7 @@ Slowing down uses WSOLA (waveform-similarity overlap-add): 2048-sample Hann wind
 
 ### Play along and score
 
-1. **Arm.** *Play along and score* opens the input device and waits for its first block. Only then does playback start. Inputs can take a second or more to wake, and starting the music first would lose the opening notes.
+1. **Arm.** *Play along* (this phrase, or from the playhead to the end) opens the input device and waits for its first block. Only then does playback start. Inputs can take a second or more to wake, and starting the music first would lose the opening notes.
 2. **Count in.** The take's time zero is the first count-in click, in song time. That is what `TakeSetup::take_start` records, together with the region, the speed and the latency.
 3. **Listen.** While you play, each input block goes through YIN pitch detection (38–1400 Hz). The live row shows the note you should play, its string and fret, and the note you are playing: ✓, octave or ✗.
 4. **Score.** When the region ends, the take goes to `woodshed-core`'s `transcribe_take` and `score_take`: the same code as `woodshed score`, so the app and the command line always agree. A take that is too short or silent is rejected with a reason rather than given a grade.
@@ -400,7 +403,7 @@ It works two ways, and tells the user which one it saw. With a microphone, the c
 
 On the test rig (PulseAudio loopback) it measured 50 ms. A take scored with that setting then read +1 ms, against +46 to +59 ms before.
 
-### Moving strings (`motion.rs`, drawn in `draw.rs`)
+### Moving strings (`motion.rs`, drawn in `neck.rs`)
 
 The neck can show what the hands do while the music plays. It is meant to teach, not to decorate: every movement stands for something the player must do, and it can be switched off (S).
 
@@ -408,12 +411,19 @@ The neck can show what the hands do while the music plays. It is meant to teach,
 - **Ringing.** A struck string vibrates between the fret that stops it and the bridge: a node at the fret and a blur band toward the bridge. The band decays while the note sounds, then damps quickly. A pick or strum first pulls the string aside for 40 ms.
 - **Techniques.** A bend pushes the string toward its neighbour, along the note's own pitch contour when the analysis has one; a full bend moves it most of the way. Release and prebend follow from the note, and finger vibrato rocks it. A slide moves the finger along the neck. A hammer-on lands hard (the dot swells), a tap sends out a ring, and a pull-off flicks off sideways. Each gets a short label while it happens.
 - **Strums.** A hit's direction comes from the beat grid: on the eighth-note beats it is down, between them up. A down-stroke reaches the low strings first and plays every string of the chord shape. An up-stroke is lighter and catches the top four. Strings are 18 ms apart, so the sweep is visible, and muted strings (×) stay still.
-- **The fretting hand** (`hand.rs`). `hand.rs` says what each finger does; `glove.rs` gives it a body: a skeleton with an adult hand's bone lengths, solved from the fingertip back to the knuckle, painted on the CPU into one translucent picture (each pixel covered once, so overlapping parts are no more solid than one). It plays exactly the tab's fingering: `assign_fingering` keeps the hand position its search chose for each note (`Note::hand`, never saved), and `finger_for` turns it into a finger, one per fret, the little finger taking the stretches. `hand::plan` adds what a player does between notes: a repeated note keeps the finger down, a hammer-on leaves the lower finger in place, a pull-off finds it already waiting, and a slide is one finger that carries the hand. `hand::at` is pure and continuous in song time; a test plays 60 random lines at 2 ms steps and allows no jump. On the chord page `hand::chord` holds the shape, a barre laid flat. While stopped, the hand holds the phrase's first note. It has its own switch (F), because it covers some of the labels.
+- **The fretting hand** (`hand.rs`). `hand.rs` says what each finger does; `glove.rs` gives it a body: a skeleton with an adult hand's bone lengths, solved from the fingertip back to the knuckle. Each finger is one chain of rounded bones from the wrist to the tip, joined without a seam, and melts into the back of the hand around its knuckle; the light follows the surface smoothly along the chain, so no joint shows as a ring. It is painted on the CPU into one translucent picture (each pixel covered once, so overlapping parts are no more solid than one), and a finger's number moves out of the way of the notes. The hand plays exactly the tab's fingering: `assign_fingering` keeps the hand position its search chose for each note (`Note::hand`, never saved), and `finger_for` turns it into a finger, one per fret, the little finger taking the stretches. `hand::plan` adds what a player does between notes: a repeated note keeps the finger down, a hammer-on leaves the lower finger in place, a pull-off finds it already waiting, and a slide is one finger that carries the hand. `hand::at` is pure and continuous in song time; a test plays 60 random lines at 2 ms steps and allows no jump. On the chord page `hand::chord` holds the shape, a barre laid flat. While stopped, the hand holds the phrase's first note. It has its own switch (F), because it covers some of the labels.
 - **Player's eye** (`camera.rs`). The eye sits over the end of the neck, about half a metre away, on the bass side. That place is a judgement, not a measurement of any player. Framing a stretch of neck only zooms and crops, so the perspective stays the eye's own.
 - **The pulse** (`tempo::steady_pulse`). `grid` follows the playing, which suits the lesson; a click must keep time. The pulse takes its tempo from how periodic the kick and bass are and its phase from a tight beat tracker, and is one for all parts of the song. None when the tempo changes or a bar is counted in eighths: the click then follows `grid`.
 - **The click** (`engine.rs`) ducks the music by about 10 dB for some 30 ms. A louder click alone would not do: a modern master is already at full scale.
-- **Following the song.** Playing the whole track, the phrase on show, its neck and hand, and the list (scrolled into view) move to the phrase being played, from the count-in on. Pressing play brings the neck into view.
-- **Cost.** About one quad strip per moving string per frame, and some forty filled shapes for the hand. The window repaints only while playing.
+- **Following the song.** The phrase on show, its neck and hand, and the list (scrolled into view) go with the playhead, wherever it is put and while it plays. Pressing play brings the neck into view.
+- **Cost.** About one quad strip per moving string per frame. The hand is painted again only when it moves, in rows shared by up to four threads: about 15 ms a picture on the machine it was measured on. The window repaints only while playing.
+
+### The practice screen (`app/practice.rs`)
+
+- **What you play from stays in view:** the tab (or the bars) and the neck, whatever the size of the window. Everything that explains the music comes below them, and a glimpse of it shows that the page goes on.
+- **Controls do not move.** The timeline and the buttons stand at the bottom. What comes and goes (the input's level, a result) appears above them, so that no button slides under the pointer.
+- **Half a screen is a normal size.** With the song on one side and a video on the other there are about 960 points. As the window narrows the words on the buttons get shorter, then the switches for the click move into the *Sound* menu, then the phrase list gives way to the timeline, which does the same work. In a low window the tab shows one line at a time and turns with the playhead.
+- **One name for one thing.** Chords and notes are spelled in the song's key everywhere: the chart, the tab's notes, the live row and the tip after a take.
 
 ### Look and feel (`theme.rs`)
 
@@ -422,7 +432,7 @@ One module holds the design tokens and the few building blocks every screen is m
 - **Colour has a job.** Red is for the one main action on screen (Play, Open a track) and for "playing now" (the current bar, the played part of the timeline). A chosen option is a tinted chip, never a solid red button. "Play along and score" is outlined in red, important but second.
 - **Three surfaces, three text levels.** Background, panels (bars and sidebar) and cards. Text to read, supporting facts, labels. A unit test checks every text level against every surface for WCAG AA contrast (7:1 for body text), so a colour tweak cannot quietly make text unreadable.
 - **Type.** Inter (Regular and SemiBold) for real weights. egui's `strong()` only changes colour, which is why headings used to look thin. DejaVu Sans is the fallback for ♭, ♯, ✓ and arrows.
-- **Building blocks.** Cards; chip groups (segmented controls); tags for facts like "100 BPM"; sidebar rows with a number, title, subtitle and difficulty meter; the round play button; and the timeline. The timeline shows every phrase of the track as a block, lights the one being studied and how far it has played, and selects a phrase when clicked.
+- **Building blocks.** Cards; chip groups (segmented controls); tags for facts like "100 BPM"; sidebar rows with a number, title, subtitle and difficulty meter; the round play button; and the timeline. The timeline shows every phrase of the track as a block, lights the one being studied and how far it has played, and puts the playhead where it is pressed. Boxes, rings and sliders have an outline or a rail with a contrast of at least 3:1, on or off, and a test that says so.
 - **Layout.** The content column is capped at 1120 px for a readable line length. Text cards sit in two columns when there is room. The transport bar appears only once a track is open.
 
 ### Text and fonts
