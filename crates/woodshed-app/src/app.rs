@@ -1741,7 +1741,7 @@ impl App {
             }
             if let Some(e) = &self.out_err {
                 ui.add_space(12.0);
-                ui.colored_label(WARN, format!("No sound output: {e}. Choose one in Settings."));
+                ui.colored_label(WARN, format!("No sound output: {}. Choose one in Settings.", e.trim_end_matches('.')));
             }
             if self.check_updates.is_none() {
                 ui.add_space(30.0);

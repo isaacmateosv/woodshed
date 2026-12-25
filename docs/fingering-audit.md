@@ -55,16 +55,18 @@ notes: either the data set's own ("as played") or the ones Woodshed 0.1.8 hears 
 Fingerings the independent check calls impossible fell from 14.1 to 0.2 per 100 notes on the
 simulated amplifier, from 7.5 and 5.1 to 0 on the real ones, and from 4.4 to 0.7 on bass. The
 hand changes position less often in every row, for example 6.6 → 5.6 and 7.4 → 5.3 times per
-100 notes through the real amplifiers. That is not a goal in itself: the players moved more
-often than either version shows.
+100 notes through the real amplifiers. That is not a goal in itself: with the players' own
+strings filled in, the same count is higher than either version's in every row (7.3 against
+3.4 in the first).
 
 **How far to trust this.** The costs were first fitted on five GuitarSet players and judged on
 the sixth, each in turn. On players it had not seen, the fit reached 63.0%, 61.6% and 52.0% in
 the first three rows. The final round numbers were then chosen with all the recordings in view,
 so the table itself is not a blind test. Player by player on the written notes, five of the six
-improve and one, who plays closer to the nut, goes from 71.7% to 64.3%. Bass rests on one
-player. Of all 588 guitar results, 367 are better than before, 23 the same and 198 worse. The
-sound alone cannot settle it, which is why a fingering here is a suggestion.
+improve and one goes from 71.7% to 64.3%. That player stays closest to the nut, with 43% of
+the notes at or below fret 4 against 10 to 26% for the others. Bass rests on one player. Of
+all 588 guitar results, 367 are better than before, 23 the same and 198 worse. The sound alone
+cannot settle it, which is why a fingering here is a suggestion.
 
 The data sets were used for measuring only. Nothing from them is part of Woodshed. The first
 three are CC BY 4.0, the bass lines CC BY-NC-ND 4.0.
