@@ -590,7 +590,8 @@ fn hand(ui: &Ui, p: &Painter, b: &Board, h: &Hand, extra: &Extra, taken: &[Pos2]
     let unit_y = |x: f64, v: f32| (v - 0.5) as f64 * if b.player { b.dims.width(x * scale) } else { wide / m };
     let targets = h.fingers.map(|f| {
         let x = finger_pos(f.fret);
-        let push = f.string.and_then(|s| moving(extra, s)).map_or(0.0, |m| pushed(b, m, x));
+        // a finger goes with the string it bends, and lets go of it as it lifts
+        let push = f.press * f.string.and_then(|s| moving(extra, s)).map_or(0.0, |m| pushed(b, m, x));
         Target { x: unit_x(x), y: unit_y(x, b.string(f.reach) + push), press: f.press as f64, flat: f.flat as f64 }
     });
     // high up the frets are narrower than the fingers: they squeeze together

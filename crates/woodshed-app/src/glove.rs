@@ -286,7 +286,7 @@ impl Skin {
 const N: usize = 8;
 type Row = [f32; N];
 
-fn row(f: impl Fn(usize) -> f32) -> Row {
+fn row<T>(f: impl Fn(usize) -> T) -> [T; N] {
     std::array::from_fn(f)
 }
 
@@ -314,6 +314,19 @@ struct Part {
     tilt: [f32; 2],
     /// the curve begins or ends here
     ends: [bool; 2],
+}
+
+/// What a row of the viewer's lines of sight meets first.
+struct Top {
+    /// how high that is; far below everything where they meet nothing
+    z: Row,
+    /// how far the line is outside its outline (negative: it goes into it)
+    out: Row,
+    /// what it belongs to: a bit for the back of the hand and one for each finger
+    who: [u32; N],
+    /// the part that comes closest: how far it is missed, and how high it is there
+    miss: Row,
+    level: Row,
 }
 
 /// How far a row of points is from a surface (negative: inside), and the first `K` parts of the
@@ -387,10 +400,10 @@ impl Part {
         ((x - self.ba[0] * h).hypot(y - self.ba[1] * h) - self.r - self.dr * h, self.a[2] + self.ba[2] * h)
     }
 
-    /// Where a viewer looking straight down first meets it; and for points beside it, how far
-    /// they miss it and how high it is there.
+    /// Where a viewer looking straight down first meets it, for the points less than `edge` outside
+    /// its outline. `who` is what it is a part of.
     #[inline(always)]
-    fn top(&self, x: &Row, y: &Row, z: &mut Row, miss: &mut Row, level: &mut Row) {
+    fn top(&self, x: &Row, y: &Row, edge: &Row, who: u32, o: &mut Top) {
         for i in 0..N {
             let (px, py) = (x[i] - self.a[0], y[i] - self.a[1]);
             let h = (px * self.ba[0] + py * self.ba[1]) * self.flat;
@@ -399,12 +412,15 @@ impl Part {
             let (dx, dy, r) = (px - self.ba[0] * h, py - self.ba[1] * h, self.r + self.dr * h);
             let (d2, at) = (dx * dx + dy * dy, self.a[2] + self.ba[2] * h);
             let q = r * r - d2;
-            let t = if q > 0.0 { at + q.abs().sqrt() } else { -1e5 };
-            z[i] = if t > z[i] { t } else { z[i] };
-            let m = d2.sqrt() - r;
-            let c = m < miss[i];
-            miss[i] = if c { m } else { miss[i] };
-            level[i] = if c { at } else { level[i] };
+            let q = if q > 0.0 { q } else { 0.0 };
+            let (t, m) = (at + q.sqrt(), d2.sqrt() - r);
+            let first = m < edge[i] && t > o.z[i];
+            o.z[i] = if first { t } else { o.z[i] };
+            o.out[i] = if first { m } else { o.out[i] };
+            o.who[i] = if first { who } else { o.who[i] };
+            let c = m < o.miss[i];
+            o.miss[i] = if c { m } else { o.miss[i] };
+            o.level[i] = if c { at } else { o.level[i] };
         }
         if self.steep {
             // the ball at its near end stands out above the rest
@@ -412,9 +428,14 @@ impl Part {
             let r = self.r + self.dr * h;
             for i in 0..N {
                 let (dx, dy) = (x[i] - self.a[0] - self.ba[0] * h, y[i] - self.a[1] - self.ba[1] * h);
-                let q = r * r - dx * dx - dy * dy;
-                let t = if q > 0.0 { self.a[2] + self.ba[2] * h + q.abs().sqrt() } else { -1e5 };
-                z[i] = if t > z[i] { t } else { z[i] };
+                let d2 = dx * dx + dy * dy;
+                let q = r * r - d2;
+                let q = if q > 0.0 { q } else { 0.0 };
+                let (t, m) = (self.a[2] + self.ba[2] * h + q.sqrt(), d2.sqrt() - r);
+                let first = m < edge[i] && t > o.z[i];
+                o.z[i] = if first { t } else { o.z[i] };
+                o.out[i] = if first { m } else { o.out[i] };
+                o.who[i] = if first { who } else { o.who[i] };
             }
         }
     }
@@ -500,6 +521,25 @@ struct Near {
 }
 
 impl Near {
+    /// What the lines of sight meet first, without the outlines in `shown`; and how high the back of
+    /// the hand and the fingers are where a line comes closest to them.
+    fn meet(&self, x: &Row, y: &Row, shown: &[u32; N]) -> (Top, [Row; 2]) {
+        let mut top = Top { z: [-1e5; N], out: [1e6; N], who: [0; N], miss: [1e6; N], level: [0.0; N] };
+        let mut back = top.level;
+        for (k, parts) in std::iter::once(&self.palm).chain(&self.fingers).enumerate() {
+            // An outline less than half a pixel away still runs through the pixel. A finger is not
+            // behind its own outline, but can be once more, further along, where it fills the pixel
+            let edge = shown.map(|s| if s >> k & 1 == 0 { 0.5 } else { -0.5 });
+            parts.iter().for_each(|p| p.top(x, y, &edge, 1 << k, &mut top));
+            if k == 0 {
+                back = std::mem::replace(&mut top.level, [0.0; N]);
+                top.miss = [1e6; N];
+            }
+        }
+        let fingers = top.level;
+        (top, [back, fingers])
+    }
+
     fn field<const K: usize>(&self, x: &Row, y: &Row, z: &Row) -> Field<K> {
         let mut hand = Field::<K>::NONE;
         let mut first = true;
@@ -539,6 +579,8 @@ const SHINE: [f32; 3] = [-0.232, -0.297, 0.926];
 const MAX_SIDE: f32 = 1600.0;
 /// The picture is worked out in squares of this many pixels; each looks at the parts around it.
 const TILE: usize = 8;
+/// Less than this of a pixel is not worth filling.
+const REST: f32 = 0.02;
 
 /// What stands in the hand's way: how high it is at a point, on the scale of [`Blob`]'s `z`, and how
 /// much of the point it covers (0..1). The hand is hidden where it is lower.
@@ -639,53 +681,85 @@ struct Look<'a> {
 
 /// A row of pixels: `near` is what shapes the skin there, `wide` what shades it too.
 fn shade(near: &Near, wide: &Near, look: &Look, x0: f32, y0: f32, out: &mut [Color32]) {
-    let Look { thick, solid, .. } = *look;
     let x = row(|i| x0 + i as f32 + 0.5);
     let y = [y0 + 0.5; N];
-    let mut z = [-1e5; N];
-    let mut level = |parts: &mut dyn Iterator<Item = &Part>| {
-        let (mut miss, mut level) = ([1e6; N], [0.0; N]);
-        parts.for_each(|p| p.top(&x, &y, &mut z, &mut miss, &mut level));
-        level
-    };
-    let (low, high) = (level(&mut near.palm.iter()), level(&mut near.fingers.iter().flatten()));
-    // where no part lies under the pixel, there may still be skin between those beside it: look
-    // for the height at which they come closest, near the back of the hand, near the fingers, or
-    // between the two
-    let mut under = z.map(|z| z > -1e4);
-    if under.contains(&false) {
-        let mut least = [1e6; N];
-        for u in [0.0, 1.0, 0.5] {
-            let at = row(|i| low[i] + (high[i] - low[i]) * u);
-            let d = near.field::<0>(&x, &y, &at).d;
-            for i in 0..N {
-                if !under[i] && d[i] < least[i] {
-                    (least[i], z[i]) = (d[i], at[i]);
+    // An outline fills its pixels only in part, and leaves the rest of them to what lies behind it.
+    let (mut px, mut rest, mut shown) = ([[0.0; 4]; N], [1.0; N], [0; N]);
+    for turn in 0..3 {
+        let (mut top, levels) = near.meet(&x, &y, &shown);
+        let met = top.z.map(|z| z > -1e4);
+        if turn == 0 && met.contains(&false) {
+            // where no part lies under the pixel, there may still be skin between those beside it:
+            // look for the height at which they come closest, near the back of the hand, near the
+            // fingers, or between the two
+            let mut least = [1e6; N];
+            for u in [0.0, 1.0, 0.5] {
+                let at = row(|i| levels[0][i] + (levels[1][i] - levels[0][i]) * u);
+                let d = near.field::<0>(&x, &y, &at).d;
+                for i in 0..N {
+                    if !met[i] && d[i] < least[i] {
+                        (least[i], top.z[i]) = (d[i], at[i]);
+                    }
                 }
             }
         }
+        let ask = row(|i| rest[i] > REST && (met[i] || turn == 0));
+        if !ask.contains(&true) {
+            break;
+        }
+        let Some(skin) = layer(near, wide, look, (&x, &y), &top, ask) else { break };
+        for i in (0..N).filter(|&i| ask[i]) {
+            px[i] = std::array::from_fn(|k| px[i][k] + rest[i] * skin.px[i][k]);
+            rest[i] *= 1.0 - skin.cover[i];
+            shown[i] |= top.who[i];
+        }
+        if rest.iter().all(|&r| r <= REST) {
+            break;
+        }
     }
-    // then from inside the hand up to its skin, which is a little higher where parts melt together
+    for (to, [r, g, b, a]) in out.iter_mut().zip(px) {
+        if a > 0.0 {
+            *to = Color32::from_rgba_premultiplied(r as u8, g as u8, b as u8, a as u8);
+        }
+    }
+}
+
+/// A surface as a row of pixels shows it.
+struct Layer {
+    /// how much of each pixel it covers
+    cover: Row,
+    /// its colour, for as much of the pixel as it covers and of what is under it as it hides
+    px: [[f32; 4]; N],
+}
+
+/// The skin where the lines of sight meet the hand, or come closest to it. Only the pixels in `ask`
+/// have to come out right. None if there is no skin in the row.
+fn layer(near: &Near, wide: &Near, look: &Look, (x, y): (&Row, &Row), top: &Top, ask: [bool; N]) -> Option<Layer> {
+    let Look { thick, solid, .. } = *look;
+    let (mut z, mut under) = (top.z, top.out.map(|m| m < 0.0));
+    // from inside the hand up to its skin, which is a little higher where parts melt together
     let mut close = [1e6f32; N];
     for turn in 0..7 {
-        let skin = near.field::<1>(&x, &y, &z);
+        let skin = near.field::<1>(x, y, &z);
         let mut there = true;
         for i in 0..N {
             let (d, nz) = (skin.d[i], skin.n[0][i]);
             close[i] = if d < close[i] { d } else { close[i] };
             under[i] |= d < 0.0;
-            z[i] -= if under[i] { d / if nz > 0.35 { nz } else { 0.35 } } else { nz * (d + 0.7 * thick) };
-            // there, or nothing there
-            there &= if under[i] { d.abs() < 0.15 } else { turn > 1 && close[i] > 0.5 || close[i] > 0.4 * thick };
+            let step = if under[i] { d / if nz > 0.35 { nz } else { 0.35 } } else { nz * (d + 0.7 * thick) };
+            z[i] -= step;
+            // there, or as near as it gets, or nothing there
+            there &= !ask[i]
+                || if under[i] { d.abs() < 0.15 } else { step.abs() < 0.15 || close[i] > 0.4 * thick || turn > 1 && close[i] > 0.5 };
         }
         if there {
             break;
         }
     }
     if close.iter().all(|&c| c > 0.5) {
-        return;
+        return None;
     }
-    let skin = near.field::<3>(&x, &y, &z);
+    let skin = near.field::<3>(x, y, &z);
     let q = row(|i| 1.0 / (skin.n[0][i] * skin.n[0][i] + skin.n[1][i] * skin.n[1][i] + skin.n[2][i] * skin.n[2][i] + 1e-6).sqrt());
     let n: [Row; 3] = std::array::from_fn(|k| row(|i| skin.n[(k + 1) % 3][i] * q[i]));
     // where two surfaces that face apart meet, what they have in common is little: that is how
@@ -694,13 +768,15 @@ fn shade(near: &Near, wide: &Near, look: &Look, x0: f32, y0: f32, out: &mut [Col
     // how open the place is: a crease gets less light
     let reach = 0.65 * thick;
     let open = wide.field::<0>(&row(|i| x[i] + n[0][i] * reach), &row(|i| y[i] + n[1][i] * reach), &row(|i| z[i] + n[2][i] * reach)).d;
-    for (i, to) in out.iter_mut().enumerate() {
-        // how much of the pixel is skin: at the outline, the surface is seen edge on
+    let mut out = Layer { cover: [0.0; N], px: [[0.0; 4]; N] };
+    for i in 0..N {
+        // how much of the pixel is skin: at an outline it is seen edge on, and fills it in part
         let nz = n[2][i].max(0.0);
-        let cover = (0.5 - close[i] + 0.4 * thick * nz * nz).clamp(0.0, 1.0);
+        let cover = (0.5 - top.out[i]).max(0.5 - close[i] + 0.4 * thick * nz * nz).clamp(0.0, 1.0);
         if cover <= 0.0 || close[i] > 0.5 {
             continue;
         }
+        out.cover[i] = cover;
         let (height, covers) = (look.front)(look.corner + vec2(x[i], y[i]) / look.scale);
         let cover = cover * (1.0 - covers * (height * look.scale - z[i] + 0.5).clamp(0.0, 1.0));
         let open = (open[i] / reach).clamp(0.0, 1.0);
@@ -720,8 +796,9 @@ fn shade(near: &Near, wide: &Near, look: &Look, x0: f32, y0: f32, out: &mut [Col
             let body = body + (255.0 - body) * shine;
             (body + ([46.0, 28.0, 22.0][k] - body) * 0.75 * rim * rim) * bright
         });
-        *to = Color32::from_rgba_premultiplied(c[0] as u8, c[1] as u8, c[2] as u8, (cover * hides * 255.0) as u8);
+        out.px[i] = [c[0], c[1], c[2], cover * hides * 255.0];
     }
+    Some(out)
 }
 
 /// The shadow the hand throws, as soft as it is high: each blob is where a part's shadow falls,
@@ -944,6 +1021,39 @@ mod tests {
             assert!(at(&both, x, 0.5).g().abs_diff(at(&alone, x, 0.5).g()) < 6, "at {x}");
         }
         assert!(at(&both, 75.5, 30.5).a() > 240 && at(&alone, 75.5, 30.5).a() == 0);
+    }
+
+    #[test]
+    fn there_is_no_gap_along_the_edge_of_a_finger_over_the_palm() {
+        // a pixel that a finger covers in part shows what is behind it in the rest, not the board
+        let palm = rod((20.0, 0.0), (180.0, 0.0), -60.0, 40.0);
+        let finger = rod((80.0, -80.0), (120.0, 80.0), 40.0, 10.0);
+        for scale in [0.7, 1.0, 2.0] {
+            let p = picture(&[palm], &[vec![finger]], scale, 1.0).unwrap();
+            let thinnest = (45..155).flat_map(|x| (-34..34).map(move |y| (x, y))).map(|(x, y)| at(&p, x as f32 + 0.5, y as f32 + 0.5).a());
+            assert!(thinnest.min().unwrap() > 250, "at scale {scale}");
+        }
+    }
+
+    #[test]
+    fn an_outline_has_no_steps() {
+        // over the board, the back of the hand and another finger: a small picture is a large one
+        // seen from further away
+        let palm = rod((20.0, 3.0), (180.0, -4.0), -60.0, 40.0);
+        let finger = |x: f32, z: f32, r: f32| vec![rod((x, -80.0), (x + 25.0, 80.0), z, r)];
+        let fingers = [finger(45.0, 40.0, 12.0), finger(60.0, 20.0, 11.0), finger(120.0, 40.0, 9.0)];
+        let (small, large) = (picture(&[palm], &fingers, 1.0, 1.0).unwrap().0, picture(&[palm], &fingers, 4.0, 1.0).unwrap().0);
+        let ([w, h], [wide, tall]) = (small.resolution(), large.resolution());
+        let mut off: Vec<f32> = Vec::new();
+        for (i, j) in (0..h.min(tall / 4)).flat_map(|j| (0..w.min(wide / 4)).map(move |i| (i, j))) {
+            for k in 0..4 {
+                let block = (0..16).map(|b| large.pixels()[(4 * j + b / 4) * wide + 4 * i + b % 4].to_array()[k] as f32);
+                off.push((small.pixels()[j * w + i].to_array()[k] as f32 - block.sum::<f32>() / 16.0).abs());
+            }
+        }
+        off.sort_by(f32::total_cmp);
+        let at = |share: f32| off[((off.len() - 1) as f32 * share) as usize];
+        assert!(at(0.99) < 10.0 && at(0.999) < 35.0 && at(1.0) < 60.0, "{:.1}, {:.1}, {:.1}", at(0.99), at(0.999), at(1.0));
     }
 
     #[test]

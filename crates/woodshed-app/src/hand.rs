@@ -18,6 +18,9 @@ const GLIDE: f64 = 0.14;
 const LIFT: f64 = 0.05;
 /// A finger playing the same place again this soon stays down in between (s).
 const STAY: f64 = 0.25;
+/// The ring finger takes a bend over from the little finger if no other note needs it this close
+/// before or after (s).
+const FREE: f64 = 0.12;
 /// With a rest before the next note, the hand waits this long, then takes its time to get there (s).
 const REST: f64 = 0.25;
 const STROLL: f64 = 0.4;
@@ -56,6 +59,8 @@ pub struct Press {
     pub hand: i32,
     /// 1 = index .. 4 = little
     pub finger: u8,
+    /// the string is bent, which the finger behind this one helps with
+    bent: bool,
     /// when the finger is down (a pull-off's lower finger waits under the higher one)
     on: f64,
     /// when it starts to lift
@@ -105,14 +110,38 @@ impl Press {
     }
 }
 
+/// The notes the ring finger plays in place of the little finger. A bend takes strength, so
+/// guitarists give it to the ring finger where they can: here for as long as the hand stays, with
+/// the other notes on that fret of the string, unless the ring finger is needed on its own fret.
+fn for_the_ring_finger(notes: &[Note]) -> Vec<bool> {
+    let mut out = vec![false; notes.len()];
+    let held: Vec<usize> = (0..notes.len()).filter(|&i| notes[i].hand.is_some()).collect();
+    for stay in held.chunk_by(|&a, &b| notes[a].hand == notes[b].hand) {
+        // how far above the index finger a note is
+        let up = |i: usize| notes[i].fret.unwrap_or(0) - notes[i].hand.unwrap_or(0);
+        for &bend in stay.iter().filter(|&&i| up(i) == 3 && notes[i].bent().is_some()) {
+            let place = || stay.iter().copied().filter(|&i| up(i) == 3 && notes[i].string == notes[bend].string);
+            let needed = |i: usize| {
+                let (from, to) = (notes[i].t - FREE, notes[i].end() + FREE);
+                stay.iter().any(|&j| up(j) == 2 && notes[j].t < to && notes[j].end() > from)
+            };
+            if !place().any(needed) {
+                place().for_each(|i| out[i] = true);
+            }
+        }
+    }
+    out
+}
+
 /// The fretting hand's plan for a line, in time order. Open strings and tapped notes leave the
 /// hand where it is. The notes must carry a fingering (`assign_fingering`).
 pub fn plan(notes: &[Note], bass: bool) -> Vec<Press> {
     let mut out: Vec<Press> = Vec::new();
+    let ring = if bass { vec![false; notes.len()] } else { for_the_ring_finger(notes) };
     for (i, n) in notes.iter().enumerate() {
         let (Some(s), Some(f), Some(mut hand)) = (n.string, n.fret, n.hand) else { continue };
         let prev_fret = notes[..i].iter().rev().find(|p| p.string == Some(s)).and_then(|p| p.fret);
-        let mut finger = finger_for(f, hand, bass);
+        let mut finger = if ring[i] { 3 } else { finger_for(f, hand, bass) };
         let mut on = n.t;
         if let Some(a) = out.last_mut() {
             let b = &notes[a.note];
@@ -137,7 +166,7 @@ pub fn plan(notes: &[Note], bass: bool) -> Vec<Press> {
                 }
             }
         }
-        out.push(Press { note: i, hand, finger, on, off: n.end(), prev_fret });
+        out.push(Press { note: i, hand, finger, bent: n.bent().is_some(), on, off: n.end(), prev_fret });
     }
     out
 }
@@ -173,9 +202,11 @@ fn depth_at(notes: &[Note], plan: &[Press], t: f64) -> f64 {
 pub fn at(notes: &[Note], plan: &[Press], s_n: usize, t: f64) -> Option<Hand> {
     let index = index_at(notes, plan, t)?;
     let depth = depth_at(notes, plan, t);
-    let mut fingers = std::array::from_fn(|k| {
-        let rest = lifted(index, k, depth, s_n);
-        let mine = |p: &&Press| p.finger as usize == k + 1;
+    // how far each finger is down on a string to bend
+    let mut bends = [0.0; 4];
+    let mut fingers = std::array::from_fn(|which| {
+        let rest = lifted(index, which, depth, s_n);
+        let mine = |p: &&Press| p.finger as usize == which + 1;
         let last = plan.iter().filter(mine).take_while(|p| p.on <= t).last();
         let next = plan.iter().filter(mine).find(|p| p.on > t);
         // where the note it last played leaves the finger: still down, or on its way up
@@ -188,6 +219,7 @@ pub fn at(notes: &[Note], plan: &[Press], s_n: usize, t: f64) -> Option<Hand> {
                 b.on - a.off < STAY && m.string == Some(s) && (b.fret(m, m.t) - a.fret(n, n.end())).abs() < 0.01
             });
             let down = if stays { 1.0 } else { 1.0 - smooth((t - a.off) / LIFT) };
+            bends[which] = if a.bent { down } else { 0.0 };
             if down > 0.0 {
                 f = Finger {
                     fret: mix(rest.fret, a.fret(n, t), down),
@@ -198,7 +230,8 @@ pub fn at(notes: &[Note], plan: &[Press], s_n: usize, t: f64) -> Option<Hand> {
                     flat: 0.0,
                 };
             }
-            if stays {
+            if let Some(b) = next.filter(|_| stays) {
+                bends[which] = mix(bends[which], if b.bent { 1.0 } else { 0.0 }, smooth((t - (b.on - LEAD)) / LEAD));
                 return f;
             }
         }
@@ -208,6 +241,7 @@ pub fn at(notes: &[Note], plan: &[Press], s_n: usize, t: f64) -> Option<Hand> {
             let lead = LEAD.min(last.map_or(LEAD, |a| 0.6 * (b.on - a.on)));
             let k = smooth((t - (b.on - lead)) / lead.max(1e-3));
             if k > 0.0 {
+                bends[which] = mix(bends[which], if b.bent { 1.0 } else { 0.0 }, k);
                 let s = n.string.unwrap_or(0);
                 let hop = 1.0 - 2.4 * k * (1.0 - k) * f.press as f64;
                 f = Finger {
@@ -222,6 +256,18 @@ pub fn at(notes: &[Note], plan: &[Press], s_n: usize, t: f64) -> Option<Hand> {
         }
         f
     });
+    // the finger behind helps to push the string, unless it has work of its own
+    for k in 1..4 {
+        let (f, help) = (fingers[k], &mut fingers[k - 1]);
+        let w = bends[k] * (1.0 - help.press as f64);
+        if w > 0.0 {
+            help.fret = mix(help.fret, f.fret - 1.0, w);
+            help.reach = mix(help.reach, f.reach, w);
+            if w as f32 > help.press {
+                (help.press, help.string) = (w as f32, f.string);
+            }
+        }
+    }
     keep_in_order(&mut fingers);
     Some(Hand { index, fingers })
 }
@@ -419,6 +465,32 @@ mod tests {
     }
 
     #[test]
+    fn a_bend_is_for_the_ring_finger_and_the_one_behind_it_helps() {
+        let bend = |mut n: Note| {
+            n.bend = Some(2.0);
+            n
+        };
+        // 8 bent, in the position that has the little finger over that fret
+        let ns = vec![bend(note(0.0, 0.4, 4, 8, 5))];
+        let h = hand(&ns, 0.2);
+        let (index, middle, ring, little) = (h.fingers[0], h.fingers[1], h.fingers[2], h.fingers[3]);
+        assert_eq!((ring.fret, ring.reach, ring.press, ring.sounds), (8.0, 4.0, 1.0, true));
+        assert_eq!((middle.fret, middle.string, middle.press, middle.sounds), (7.0, Some(4), 1.0, false));
+        assert!(index.press == 0.0 && little.press == 0.0);
+        // the same fret of the string before and after it is the ring finger's too, not the next string
+        let ns = vec![note(0.0, 0.2, 4, 8, 5), bend(note(0.2, 0.3, 4, 8, 5)), note(0.5, 0.2, 4, 8, 5), note(0.7, 0.2, 5, 8, 5)];
+        assert_eq!(plan(&ns, false).iter().map(|p| p.finger).collect::<Vec<_>>(), [3, 3, 3, 4]);
+        // with work for the ring finger right before it, the little finger bends and the ring finger helps
+        let ns = vec![note(0.0, 0.2, 3, 7, 5), bend(note(0.2, 0.4, 4, 8, 5))];
+        assert_eq!(plan(&ns, false)[1].finger, 4);
+        let h = hand(&ns, 0.5);
+        assert!(h.fingers[3].press == 1.0 && h.fingers[2].fret == 7.0 && h.fingers[2].string == Some(4) && h.fingers[2].press == 1.0);
+        // a finger that has to hold another string stays there
+        let ns = vec![note(0.0, 0.6, 5, 6, 5), bend(note(0.0, 0.6, 3, 7, 5))];
+        assert_eq!(hand(&ns, 0.3).fingers[1].string, Some(5));
+    }
+
+    #[test]
     fn open_strings_and_taps_leave_the_hand_alone() {
         let mut tap = note(0.5, 0.2, 1, 17, 5);
         (tap.art, tap.hand) = (Articulation::Tap, None);
@@ -445,6 +517,9 @@ mod tests {
                 let ioi = [0.09, 0.12, 0.18, 0.25, 0.5][rnd(5) as usize];
                 let mut n = Note::new("n", t, ioi * [0.6, 0.95, 1.0][rnd(3) as usize], p);
                 n.art = arts[rnd(8) as usize];
+                if rnd(4) == 0 {
+                    n.bend = Some(2.0);
+                }
                 if rnd(8) == 0 {
                     n.slide_out = Some(SlideOut::Down);
                 }

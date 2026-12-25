@@ -3,7 +3,7 @@
 ## What's new in this version
 
 - **Play from anywhere to the end.** Press any spot on the timeline, or a note in the tab, and press play: the song goes on from there to its end, and the lesson, the neck and the phrase list follow. Pause and it waits right there. *Repeat phrase* is a switch of its own (L), off until you want it. Before, a song could only be played whole from its start, or one phrase at a time.
-- **A hand that looks like a hand.** The fretting hand is drawn anew: fingers that grow out of the back of the hand in one piece, knuckles that bend the right way, fingers that make room for each other in a chord, soft light instead of hard bands. It looks right in all three views, for left-handers too.
+- **A hand that looks like a hand.** The fretting hand is drawn anew: fingers that grow out of the back of the hand in one piece, knuckles that bend the right way, fingers that make room for each other in a chord, soft light instead of hard bands. It bends strings the way guitarists do, with the ring finger and the middle finger helping behind it. It looks right in all three views, for left-handers too.
 - **A calmer practice screen.** The tab and the neck stay in view and the explanations come below. Three controls do the work: play, repeat, speed. What used to be spread over rows of buttons is in two menus, **Show** and **Sound**. Any phrase, or everything from here to the end, can be played along with for a score, and the result says in words what to change.
 - **Works beside a video.** The window can be as narrow as half a screen without anything overlapping or getting cut off.
 - **One spelling.** The tip after a take calls a chord what the chart calls it (C♯m stays C♯m), and counts the strings of a bass from four, not six.
