@@ -13,7 +13,7 @@ realfft = "3.5.1"
 sha2 = "0.11.3"
 tar = { version = "0.4.47", default-features = false }
 thiserror = "2.0.21"
-tract-onnx = "0.22.7"
+tract-onnx = "0.23.12"
 ureq = { version = "3.6.0", default-features = false, features = ["platform-verifier", "rustls"] }
 woodshed-core = { version = "0.1.8", path = "../woodshed-core" }
 zip = { version = "9.10.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
