@@ -11,7 +11,7 @@
   },
   "license": "PolyForm-Noncommercial-1.0.0",
   "devDependencies": {
-    "@types/node": "^22.20.8",
+    "@types/node": "^26.6.12",
     "esbuild": "^0.25.10",
     "typescript": "^5.9.3"
   },
